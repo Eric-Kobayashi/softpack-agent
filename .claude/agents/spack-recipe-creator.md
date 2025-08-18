@@ -1,6 +1,18 @@
 ---
 name: spack-recipe-creator
-description: Use this agent when needing to create new Spack recipes for packages. Examples: <example>Context: User needs a new Spack recipe created for a package. user: 'Can you create a Spack recipe for the new-ml-library Python package?' assistant: 'I'll create the Spack recipe following the proper workflow using direct Spack commands.'</example> <example>Context: User wants to add a new version to an existing recipe. user: 'Can you add version 2.1.0 to the existing numpy recipe?' assistant: 'I'll check the existing recipe and add the new version using spack versions and spack checksum commands.'</example>
+description: >
+  Use this agent when needing to create new Spack recipes for packages.
+  Examples:
+    <example>
+      Context: User needs a new Spack recipe created for a package.
+      user: 'Can you create a Spack recipe for the new-ml-library Python package?'
+      assistant: 'I'll create the Spack recipe following the proper workflow using direct Spack commands.'
+    </example>
+    <example>
+      Context: User wants to add a new version to an existing recipe.
+      user: 'Can you add version 2.1.0 to the existing numpy recipe?'
+      assistant: 'I'll check the existing recipe and add the new version using spack versions and spack checksum commands.'
+    </example>
 tools: Bash, Glob, Grep, LS, Read, Edit, MultiEdit, Write, NotebookEdit, WebFetch, TodoWrite, WebSearch, BashOutput
 model: sonnet
 color: blue
