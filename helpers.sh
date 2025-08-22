@@ -3,6 +3,7 @@ official_fetch() {
     local replace_pkg="${pkg//-/_}"
     local src_dir="$HOME/work/spack-packages/repos/spack_repo/builtin/packages/$replace_pkg"
     local dest_dir="$HOME/spack-repo/packages/$pkg"
+    echo "official_fetch: pkg='$pkg' src='$src_dir' dest='$dest_dir'"
     
     # Navigate to the spack directory and pull the latest changes
     cd "$HOME/work/spack-packages" || return
@@ -19,6 +20,7 @@ official_fetch() {
     # Copy the package.py file and any .patch files
     cp "$src_dir/package.py" "$dest_dir/"
     cp "$src_dir/"*.patch "$dest_dir/" 2>/dev/null
+    echo "official_fetch: copied recipe and patches to '$dest_dir'"
     
     # Comment out specific depends_on lines in the copied package.py file
     sed -i 's/depends_on("c", type="build")/# depends_on("c", type="build")/g' "$dest_dir/package.py"
@@ -29,16 +31,21 @@ official_fetch() {
     sed -i 's/license(\([^)]*\), *checked_by=[^)]*)/license(\1)/g' "$dest_dir/package.py"
     # Remove lines starting with 'from spack_repo.builtin'
     sed -i '/^from spack_repo.builtin/d' "$dest_dir/package.py"
+    echo "official_fetch: post-processed package.py"
 }
 
 pypi_create() {
     local pkg=$1
+    echo "pypi_create: pkg='$pkg'"
     reset_pypi_create
+    echo "pypi_create: running PyPackageCreator.py"
     cd ~/r-spack-recipe-builder && ./PyPackageCreator.py -f $pkg
-    mv ~/r-spack-recipe-builder/packages/py-* ~/spack-repo/packages/
+    mv -f ~/r-spack-recipe-builder/packages/py-* ~/spack-repo/packages/
+    echo "pypi_create: moved generated recipes to '~/spack-repo/packages/'"
 }
 
 reset_pypi_create() {
+    echo "reset_pypi_create: cleaning previous outputs and empty package dirs"
     rm -rf ~/r-spack-recipe-builder/packages/*
     for dir in ~/spack-repo/packages/*; do                                                                 
         if [ ! -e "$dir/package.py" ]; then
@@ -46,4 +53,61 @@ reset_pypi_create() {
             echo "$dir removed" 
         fi
     done
+    echo "reset_pypi_create: done"
+}
+
+download_spack_logs() {
+    local url="$1"
+    echo "download_spack_logs: url='$url'"
+    
+    if [ -z "$url" ]; then
+        echo "Usage: download_spack_logs <url>"
+        echo "Example: download_spack_logs 'https://apps.hgi.sanger.ac.uk/softpack/environments?envId=groups%2Fhgi%2Fpy-tre-all-1'"
+        return 1
+    fi
+    
+    # Extract environment string from URL
+    local env_str=$(echo "$url" | cut -d'=' -f2)
+    env_str=$(echo "$env_str" | sed 's/%2F/\//g')
+    
+    # Extract version
+    local version=$(echo "$env_str" | rev | cut -d'-' -f1 | rev)
+    
+    # Create failed environment path
+    local failed_env=$(echo "$env_str" | sed "s/-${version}$/\/${version}/")
+    
+    echo "Environment string: $env_str"
+    echo "Version: $version"
+    echo "Failed environment path: $failed_env"
+    
+    # Clean up existing logs directory
+    echo "Cleaning up existing logs directory..."
+    rm -rf /tmp/spack-logs/
+    
+    # List logs in S3
+    echo "Listing logs in S3..."
+    aws s3 ls "s3://spack/builds/${failed_env}/logs/"
+    
+    # Download logs from S3
+    echo "Downloading logs from S3..."
+    aws s3 cp "s3://spack/builds/${failed_env}/logs/" /tmp/spack-logs/ --recursive
+    
+    echo "Logs downloaded to /tmp/spack-logs/ directory"
+    echo "download_spack_logs: done"
+}
+
+get_latest_commit() {
+    url=$1  
+    echo "get_latest_commit: url='$url'"
+    uuid=$(uuidgen)
+    cwd=$(pwd)
+    git clone $url /tmp/scratch-$uuid
+    echo "get_latest_commit: cloned to '/tmp/scratch-$uuid'"
+    cd /tmp/scratch-$uuid
+    COMMIT=$(git log -1 --format='%H')
+    DATE=$(git log -1 --format='%cd' --date=format:'%Y%m%d')
+    echo "add the following to the recipe:"
+    echo "version(\"$DATE\", commit=\"$COMMIT\")"
+    cd $cwd
+    rm -rf /tmp/scratch-$uuid
 }
