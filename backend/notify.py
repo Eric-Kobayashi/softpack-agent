@@ -18,12 +18,12 @@ class EmailNotifier:
         self.smtp_server = "mail.internal.sanger.ac.uk"
         self.smtp_port = 25
 
-    def _send_email(self, subject: str, body: str, attachment_path: str | None = None) -> bool:
+    def _send_email(self, subject: str, body: str, attachment_path: str | None = None, sender_email: str | None = None, recipient_email: str | None = None) -> bool:
         try:
             msg = MIMEMultipart()
             msg["Subject"] = subject
-            msg["From"] = self.sender_email
-            msg["To"] = self.recipient_email
+            msg["From"] = sender_email or self.sender_email
+            msg["To"] = recipient_email or self.recipient_email
             msg.attach(MIMEText(body, "plain"))
 
             if attachment_path:
@@ -39,31 +39,38 @@ class EmailNotifier:
             with smtplib.SMTP(self.smtp_server, self.smtp_port, timeout=10) as server:
                 server.send_message(msg)
 
-            logger.info("Email sent: subject='{subject}' to='{to}' attachment='{att}'", subject=subject, to=self.recipient_email, att=attachment_path)
+            logger.info("Email sent: subject='{subject}' from='{frm}' to='{to}' attachment='{att}'", subject=subject, frm=(sender_email or self.sender_email), to=(recipient_email or self.recipient_email), att=attachment_path)
             return True
         except Exception as e:
             logger.exception("Failed to send email: {err}", err=e)
             return False
 
-    def notify_success(self, package: str, branch: str, log_path: str | None = None) -> bool:
-        subject = f"Softpack task finished: {package}"
+    def notify_success(self, package: str, branch: str, log_path: str | None = None, sender_email: str | None = None, recipient_email: str | None = None, sanger_id: str | None = None) -> bool:
+        subject = f"Softpack: recipe creation attempt successful - {package}"
+        pr_url = f"https://github.com/wtsi-hgi/spack-repo/compare/main...{branch}"
+        who = f"{sanger_id}@sanger.ac.uk" if sanger_id else (sender_email or self.sender_email)
         body = (
-            f"Task finished successfully.\n\n"
+            "Automated notification: a user attempted to create a new Softpack recipe.\n\n"
+            f"User: {who}\n"
             f"Package: {package}\n"
-            f"Branch: {branch}\n"
+            f"Branch: {branch}\n\n"
+            f"Create a PR here: {pr_url}\n\n"
             f"Finished at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
         )
-        return self._send_email(subject, body, attachment_path=log_path)
+        return self._send_email(subject, body, attachment_path=log_path, sender_email=sender_email, recipient_email=recipient_email)
 
-    def notify_failure(self, package: str, branch: str, cycles: int = 3, log_path: str | None = None) -> bool:
-        subject = f"Softpack task failed: {package}"
+    def notify_failure(self, package: str, branch: str, cycles: int = 3, log_path: str | None = None, sender_email: str | None = None, recipient_email: str | None = None, sanger_id: str | None = None) -> bool:
+        subject = f"Softpack: recipe creation attempt failed - {package}"
+        who = f"{sanger_id}@sanger.ac.uk" if sanger_id else (sender_email or self.sender_email)
         body = (
-            f"Task failed after {cycles} debug cycles without installation.\n\n"
+            "Automated notification: a user attempted to create a new Softpack recipe, but the attempt did not complete successfully.\n\n"
+            f"User: {who}\n"
             f"Package: {package}\n"
             f"Branch: {branch}\n"
+            f"Debug cycles attempted: {cycles}\n\n"
             f"Finished at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
         )
-        return self._send_email(subject, body, attachment_path=log_path)
+        return self._send_email(subject, body, attachment_path=log_path, sender_email=sender_email, recipient_email=recipient_email)
 
 
 _notifier: EmailNotifier | None = None

@@ -33,6 +33,10 @@
       <div class="row">
         <div class="card stack" x-show="mode==='create'">
           <div>
+            <label for="sanger_id">Sanger user id</label>
+            <input id="sanger_id" type="text" placeholder="e.g. eh19" x-model="createForm.sanger_id" required />
+          </div>
+          <div>
             <label for="pkg">Package name</label>
             <input id="pkg" type="text" placeholder="e.g. stunning-system" x-model="createForm.pkg" />
           </div>
@@ -99,7 +103,7 @@
           lastLogPath: '',
           es: null,
           esPath: '',
-          createForm: { pkg: '', url: '', pkg_type: 'r', version: '' },
+          createForm: { sanger_id: '', pkg: '', url: '', pkg_type: 'r', version: '' },
           debugForm: { pkg: '' },
 
           toggleVibe() {
@@ -115,7 +119,7 @@
           },
           pretty(obj) { try { return JSON.stringify(obj, null, 2); } catch { return String(obj); } },
 
-          resetCreate() { this.createForm = { pkg: '', url: '', pkg_type: 'r', version: '' }; this.result = null; this.lastLogPath=''; this.detachLogStream(); },
+          resetCreate() { this.createForm = { sanger_id: '', pkg: '', url: '', pkg_type: 'r', version: '' }; this.result = null; this.lastLogPath=''; this.detachLogStream(); },
           resetDebug() { this.debugForm = { pkg: '' }; this.result = null; this.lastLogPath=''; this.detachLogStream(); },
 
           async pollBusy() {
@@ -176,7 +180,8 @@
           async submitCreate() {
             this.busy = true; this.result = null;
             try {
-              const payload = { pkg: this.createForm.pkg.trim(), url: this.createForm.url.trim(), pkg_type: this.createForm.pkg_type };
+              if (!this.createForm.sanger_id.trim()) { this.busy = false; alert('Sanger user id is required'); return; }
+              const payload = { sanger_id: this.createForm.sanger_id.trim(), pkg: this.createForm.pkg.trim(), url: this.createForm.url.trim(), pkg_type: this.createForm.pkg_type };
               if (this.createForm.version.trim() !== '') payload.version = this.createForm.version.trim();
               const res = await fetch(`${this.apiBase}/recipes/create`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
               const ct = (res.headers.get('content-type') || '').toLowerCase();

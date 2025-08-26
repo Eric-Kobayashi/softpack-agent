@@ -167,7 +167,7 @@ def _prompt_commit_and_push(branch: str) -> None:
         _wait_for_pid_exit(pid)
 
 
-def supervise_create_flow(spack_name: str, creation_pid: int | None, branch: str, create_log_path: str | None = None) -> None:
+def supervise_create_flow(spack_name: str, creation_pid: int | None, branch: str, create_log_path: str | None = None, sanger_id: str | None = None) -> None:
     logger.info("supervise start for {spack} on branch {branch}; creation_pid={pid}", spack=spack_name, branch=branch, pid=creation_pid)
     # Wait for the creation agent, if present
     if isinstance(creation_pid, int) and creation_pid > 0:
@@ -201,13 +201,28 @@ def supervise_create_flow(spack_name: str, creation_pid: int | None, branch: str
             _prompt_commit_and_push(branch)
         # Notify success
         try:
-            get_notifier().notify_success(spack_name, branch, log_path=latest_log)
+            get_notifier().notify_success(
+                spack_name,
+                branch,
+                log_path=latest_log,
+                sender_email=(f"{sanger_id}@sanger.ac.uk" if sanger_id else None),
+                recipient_email="hgi@sanger.ac.uk",
+                sanger_id=sanger_id,
+            )
         except Exception:
             pass
     else:
         # Notify failure
         try:
-            get_notifier().notify_failure(spack_name, branch, cycles=3, log_path=latest_log)
+            get_notifier().notify_failure(
+                spack_name,
+                branch,
+                cycles=3,
+                log_path=latest_log,
+                sender_email=(f"{sanger_id}@sanger.ac.uk" if sanger_id else None),
+                recipient_email="hgi@sanger.ac.uk",
+                sanger_id=sanger_id,
+            )
         except Exception:
             pass
 

@@ -72,3 +72,4 @@ def install_test(self):
 
 ## Other Guidelines
 - Only change recipe files in spack-repo/, do not edit other files in the current repo. Except You can also use /tmp for testing.
+- the spack-repo repository has a pre-commit hook that checks for if the package has been installed and will fail if it has not, please do not use --no-verify to override this.

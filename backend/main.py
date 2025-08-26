@@ -113,6 +113,7 @@ TASK_LOCK: asyncio.Lock = asyncio.Lock()
 
 
 class CreateRecipeRequest(BaseModel):
+    sanger_id: str
     pkg: str
     url: str
     pkg_type: str  # "python", "r", or "other"
@@ -147,8 +148,10 @@ async def create_recipe(req: CreateRecipeRequest, background_tasks: BackgroundTa
         raise HTTPException(status_code=409, detail="Another task is in progress; please try again later")
     await TASK_LOCK.acquire()
     logger.info("/recipes/create lock acquired for {pkg} ({pkg_type})", pkg=req.pkg, pkg_type=req.pkg_type)
-    # Validate pkg_type
+    # Validate sanger_id and pkg_type
     allowed = {"python", "r", "other"}
+    if not (isinstance(req.sanger_id, str) and req.sanger_id.strip()):
+        raise HTTPException(status_code=422, detail="sanger_id is required")
     if req.pkg_type.lower() not in allowed:
         raise HTTPException(status_code=422, detail=f"pkg_type must be one of {sorted(allowed)}")
 
@@ -173,7 +176,7 @@ async def create_recipe(req: CreateRecipeRequest, background_tasks: BackgroundTa
         def _wrap_supervise_and_release() -> None:
             try:
                 logger.info("supervise_create_flow starting for {spack}", spack=spack_name)
-                supervise_create_flow(spack_name, result.get("pid"), branch, result.get("log"))
+                supervise_create_flow(spack_name, result.get("pid"), branch, result.get("log"), req.sanger_id)
             finally:
                 if TASK_LOCK.locked():
                     logger.info("releasing lock for {spack}", spack=spack_name)
