@@ -1,0 +1,14 @@
+{
+  "name": "softpack-agent-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "start:frontend": "node ./frontend/server.js",
+    "start:backend": "uvicorn backend.main:app --host 127.0.0.1 --port 8002",
+    "start": "concurrently -k \"npm:start:backend\" \"npm:start:frontend\"",
+    "stop": "pkill -f \"uvicorn backend.main:app --host 127.0.0.1 --port 8002\" || true && pkill -f \"node ./frontend/server.js\" || true"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  }
+}

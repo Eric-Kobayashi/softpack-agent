@@ -1,0 +1,25 @@
+services:
+  frontend:
+    build: ./frontend
+    container_name: softpack-frontend
+    init: true
+    stop_grace_period: 2s
+    environment:
+      - PORT=3001
+    expose:
+      - "3001"
+
+  nginx:
+    build: ./nginx
+    container_name: softpack-nginx
+    init: true
+    stop_grace_period: 2s
+    depends_on:
+      - frontend
+    ports:
+      - "80:80"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+
