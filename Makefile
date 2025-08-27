@@ -14,9 +14,9 @@ start:
 	@echo "Frontend: http://127.0.0.1:5173"
 
 stop:
+	@$(COMPOSE) down || true
 	@pkill -f "uvicorn backend.main:app" || true
-	@pkill -f "node server.js" || true
-	@echo "Stopped backend and frontend."
+	@echo "Stopped dockerized nginx+frontend and backend."
 
 backend:
 	@nohup $(UVICORN) backend.main:app --host 0.0.0.0 --port 8002 --log-level info >/tmp/softpack-agent-uvicorn-8002.log 2>&1 &
@@ -33,7 +33,3 @@ serve:
 	@echo "Proxy: http://127.0.0.1/ (frontend via nginx)"
 	@echo "API via proxy: http://127.0.0.1/api"
 
-stop-serve:
-	@$(COMPOSE) down || true
-	@pkill -f "uvicorn backend.main:app" || true
-	@echo "Stopped dockerized nginx+frontend and backend."
