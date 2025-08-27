@@ -94,7 +94,13 @@
     <script>
       function appState() {
         return {
-          apiBase: (new URLSearchParams(window.location.search).get('api') || '/api'),
+          apiBase: (() => {
+            const fromQuery = new URLSearchParams(window.location.search).get('api');
+            if (fromQuery) return fromQuery;
+            const match = window.location.pathname.match(/^\/(?:([^\/]+))\//);
+            const prefix = match && match[1] ? `/${match[1]}` : '';
+            return prefix ? `${prefix}/api` : '/api';
+          })(),
           mode: 'create',
           busy: false,
           result: null,
@@ -217,7 +223,7 @@
 
           init() {
             this.pollBusy();
-            setInterval(() => this.pollBusy(), 2000);
+            setInterval(() => this.pollBusy(), 30000);
           }
         }
       }

@@ -15,7 +15,7 @@ start:
 
 stop:
 	@$(COMPOSE) down || true
-	@pkill -f "uvicorn backend.main:app" || true
+	@pkill -f "^uvicorn .*backend\.main:app" || true
 	@echo "Stopped dockerized nginx+frontend and backend."
 
 backend:

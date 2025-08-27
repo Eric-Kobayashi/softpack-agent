@@ -34,7 +34,7 @@ This guide for creating and debugging Spack packages. Follow these steps exactly
 8) Always follow the below Debugging Workflow to install and validate the package, do not ask for confirmation.
 
 ## Debugging Workflow (Debugger)
-1) Install directly: `spack install {pkg}` (don’t pre-concretize).
+1) Install directly: `spack install {pkg}` (don’t pre-concretize). Spack installation may take very long time, please be patient.
 2) If debugging an environment via URL: `source ./helpers.sh && download_spack_logs <url>`.
 3) On failure: read logs, fix the recipe, retry install. Never kill other Spack processes if DB is locked; wait or time out.
 4) On success: capture install hash, set `install_hash_short` to first 7 chars, then validate:
