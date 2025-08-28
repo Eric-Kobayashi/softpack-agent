@@ -59,7 +59,6 @@ This guide for creating and debugging Spack packages. Follow these steps exactly
 - Avoid using patch files, use filter_file(..., string=True) in the patch function
 - For dependency that is only needed for a newer or an older version, add version restrains such as `when="@X:"` in the depends_on string. 
 - Similarly for a patch that is only needed because of a certain version - use `when` argument or decorator. This is important to make recipes compatiabile with all versions
-- Always use full commit hashes in recipes
 - Follow patterns from `example-recipes/` directory
 - Include basic tests for non-R packages:
 ```python

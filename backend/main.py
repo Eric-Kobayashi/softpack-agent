@@ -126,13 +126,21 @@ class DebugRecipeRequest(BaseModel):
 
 def _canonical_spack_name(pkg: str, pkg_type: str) -> str:
     prefix = ""
+    base = pkg
+
     t = (pkg_type or "").lower()
     if t == "python":
         prefix = "py-"
+        if pkg.startswith("py-"): # sometimes users may put redundant prefixes
+            base = pkg[3:]
     elif t == "r":
         prefix = "r-"
+        if pkg.startswith("r-"):
+            base = pkg[2:]
+
     base = (
-        pkg.lower()
+        base
+        .lower()
         .replace(".", "-")
         .replace("_", "-")
         .replace(" ", "-")

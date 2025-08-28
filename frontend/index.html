@@ -54,7 +54,7 @@
           </div>
           <div>
             <label for="version">Version (optional)</label>
-            <input id="version" type="text" placeholder="leave blank to auto" x-model="createForm.version" />
+            <input id="version" type="text" placeholder="leave blank to auto/latest" x-model="createForm.version" />
           </div>
           <div class="actions">
             <button @click="submitCreate()" :disabled="busy">Create</button>
