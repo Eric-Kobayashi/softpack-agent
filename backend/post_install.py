@@ -155,6 +155,80 @@ def _git_branch_ahead_of_remote(branch: str) -> bool:
     except Exception:
         return False
 
+def _git_merge_base_with_main() -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "merge-base", "origin/main", "HEAD"],
+            cwd=str(SPACK_REPO_DIR),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        base = (proc.stdout or "").strip()
+        return base or None
+    except Exception:
+        return None
+
+
+def _git_changed_recipe_packages() -> list[str]:
+    """Return a list of package names whose package.py changed on this branch vs main."""
+    try:
+        base = _git_merge_base_with_main() or "origin/main"
+        diff = subprocess.run(
+            ["git", "diff", "--name-only", f"{base}..HEAD"],
+            cwd=str(SPACK_REPO_DIR),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        files = (diff.stdout or "").splitlines()
+        pkgs: list[str] = []
+        for path in files:
+            # Expect: packages/<name>/package.py
+            parts = path.strip().split("/")
+            if len(parts) == 3 and parts[0] == "packages" and parts[2] == "package.py":
+                pkgs.append(parts[1])
+        # Deduplicate preserving order
+        seen: set[str] = set()
+        out: list[str] = []
+        for p in pkgs:
+            if p not in seen:
+                seen.add(p)
+                out.append(p)
+        return out
+    except Exception:
+        return []
+
+def _push_remaining_changes(branch: str) -> None:
+    """Stage and commit any remaining changes, then push the branch to origin."""
+    try:
+        # Always attempt to stage everything; commit may no-op
+        subprocess.run(["git", "add", "-A"], cwd=str(SPACK_REPO_DIR), check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        commit = subprocess.run(
+            ["git", "commit", "-m", "[auto] finalize remaining changes"],
+            cwd=str(SPACK_REPO_DIR),
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if commit.returncode == 0:
+            logger.info("finalize commit created for branch {branch}", branch=branch)
+        # Ensure we push the branch; set upstream if needed
+        push = subprocess.run(
+            ["git", "push", "-u", "origin", branch],
+            cwd=str(SPACK_REPO_DIR),
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if push.returncode != 0:
+            logger.warning("final push returned non-zero for {branch}: rc={rc} err={err}", branch=branch, rc=push.returncode, err=(push.stderr or '').strip())
+    except Exception as e:
+        logger.exception("final push step failed for {branch}: {err}", branch=branch, err=e)
 
 def _prompt_commit_and_push(branch: str) -> None:
     prompt = (
@@ -199,6 +273,7 @@ def supervise_create_flow(spack_name: str, creation_pid: int | None, branch: str
         logger.info("needs_commit_or_push = {flag}", flag=needs_commit_or_push)
         if needs_commit_or_push:
             _prompt_commit_and_push(branch)
+        _push_remaining_changes(branch)
         # Notify success
         try:
             get_notifier().notify_success(
@@ -226,4 +301,88 @@ def supervise_create_flow(spack_name: str, creation_pid: int | None, branch: str
         except Exception:
             pass
 
+
+
+def supervise_debug_flow(spack_name: str, debug_pid: int | None, branch: str, debug_log_path: str | None = None, sanger_id: str | None = None, env_url: str | None = None) -> None:
+    """Wait for a single debug run to finish, then email status to HGI similar to create flow."""
+    logger.info("supervise_debug_flow start for {spack} on branch {branch}; debug_pid={pid}", spack=spack_name, branch=branch, pid=debug_pid)
+    # Wait for the debug agent, if present
+    if isinstance(debug_pid, int) and debug_pid > 0:
+        _wait_for_pid_exit(debug_pid)
+
+    # Determine success based on installation status
+    if env_url:
+        # Environment debug completion: finalize changes, then evaluate modified recipes
+        needs_commit_or_push = _git_has_uncommitted_changes() or _git_branch_ahead_of_remote(branch)
+        logger.info("[env-debug] needs_commit_or_push = {flag}", flag=needs_commit_or_push)
+        if needs_commit_or_push:
+            _prompt_commit_and_push(branch)
+        _push_remaining_changes(branch)
+
+        modified_pkgs = _git_changed_recipe_packages()
+        installed_pkgs = [p for p in modified_pkgs if _spack_is_installed(p)]
+        failed_pkgs = [p for p in modified_pkgs if p not in installed_pkgs]
+        pr_url = f"https://github.com/wtsi-hgi/spack-repo/compare/main...{branch}"
+
+        # Success iff all modified packages installed and at least one was modified
+        success = len(modified_pkgs) > 0 and len(failed_pkgs) == 0
+        try:
+            if success:
+                get_notifier().notify_debug_success(
+                    None,
+                    branch,
+                    log_path=debug_log_path,
+                    env_url=env_url,
+                    sanger_id=sanger_id,
+                    modified_packages=modified_pkgs,
+                    installed_packages=installed_pkgs,
+                    failed_packages=failed_pkgs,
+                    pr_url=pr_url,
+                )
+            else:
+                get_notifier().notify_debug_failure(
+                    None,
+                    branch,
+                    log_path=debug_log_path,
+                    env_url=env_url,
+                    sanger_id=sanger_id,
+                    modified_packages=modified_pkgs,
+                    installed_packages=installed_pkgs,
+                    failed_packages=failed_pkgs,
+                    pr_url=pr_url,
+                )
+        except Exception:
+            pass
+        return
+
+    if _spack_is_installed(spack_name):
+        logger.info("debug install success for {spack}", spack=spack_name)
+        # As with create flow: ensure commits are made and pushed before notifying
+        needs_commit_or_push = _git_has_uncommitted_changes() or _git_branch_ahead_of_remote(branch)
+        logger.info("[debug] needs_commit_or_push = {flag}", flag=needs_commit_or_push)
+        if needs_commit_or_push:
+            _prompt_commit_and_push(branch)
+        _push_remaining_changes(branch)
+        try:
+            get_notifier().notify_debug_success(
+                spack_name if spack_name != "env" else None,
+                branch,
+                log_path=debug_log_path,
+                env_url=env_url,
+                sanger_id=sanger_id,
+            )
+        except Exception:
+            pass
+    else:
+        logger.info("debug install failed for {spack}", spack=spack_name)
+        try:
+            get_notifier().notify_debug_failure(
+                spack_name if spack_name != "env" else None,
+                branch,
+                log_path=debug_log_path,
+                env_url=env_url,
+                sanger_id=sanger_id,
+            )
+        except Exception:
+            pass
 

@@ -72,6 +72,88 @@ class EmailNotifier:
         )
         return self._send_email(subject, body, attachment_path=log_path, sender_email=sender_email, recipient_email=recipient_email)
 
+    def notify_debug_success(
+        self,
+        package: str | None,
+        branch: str,
+        log_path: str | None = None,
+        env_url: str | None = None,
+        sanger_id: str | None = None,
+        modified_packages: list[str] | None = None,
+        installed_packages: list[str] | None = None,
+        failed_packages: list[str] | None = None,
+        pr_url: str | None = None,
+    ) -> bool:
+        """Notify that a debug flow has completed successfully.
+
+        If env_url is provided, treat as environment debug; otherwise package debug.
+        """
+        if env_url:
+            subject = "Softpack: environment debug successful"
+            who = f"{sanger_id}@sanger.ac.uk" if sanger_id else self.sender_email
+            body = (
+                "Automated notification: Softpack environment debug completed successfully.\n\n"
+                f"User: {who}\n"
+                f"Environment URL: {env_url}\n"
+                f"Branch: {branch}\n"
+                + (f"PR: {pr_url}\n" if pr_url else "")
+                + ("\nModified recipes (installed):\n  - " + "\n  - ".join(installed_packages or []) + "\n" if (installed_packages) else "\n")
+                + ("Modified recipes (no install needed / unchanged):\n  - " + "\n  - ".join((set(modified_packages or []) - set(installed_packages or [])) or []) + "\n" if modified_packages else "")
+                + f"\nFinished at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+            )
+            return self._send_email(subject, body, attachment_path=log_path)
+        else:
+            subject = f"Softpack: recipe debug successful - {package}"
+            who = f"{sanger_id}@sanger.ac.uk" if sanger_id else self.sender_email
+            body = (
+                "Automated notification: a user ran a Softpack recipe debug flow which completed successfully.\n\n"
+                f"User: {who}\n"
+                f"Package: {package}\n"
+                f"Branch: {branch}\n\n"
+                f"Finished at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+            )
+            return self._send_email(subject, body, attachment_path=log_path)
+
+    def notify_debug_failure(
+        self,
+        package: str | None,
+        branch: str,
+        log_path: str | None = None,
+        env_url: str | None = None,
+        sanger_id: str | None = None,
+        modified_packages: list[str] | None = None,
+        installed_packages: list[str] | None = None,
+        failed_packages: list[str] | None = None,
+        pr_url: str | None = None,
+    ) -> bool:
+        """Notify that a debug flow has failed to complete."""
+        if env_url:
+            subject = "Softpack: environment debug failed"
+            who = f"{sanger_id}@sanger.ac.uk" if sanger_id else self.sender_email
+            body = (
+                "Automated notification: Softpack environment debug did not complete successfully.\n\n"
+                f"User: {who}\n"
+                f"Environment URL: {env_url}\n"
+                f"Branch: {branch}\n"
+                + (f"PR: {pr_url}\n" if pr_url else "")
+                + ("\nModified recipes:\n  - " + "\n  - ".join(modified_packages or []) + "\n" if modified_packages else "\n")
+                + ("Installed successfully:\n  - " + "\n  - ".join(installed_packages or []) + "\n" if installed_packages else "")
+                + ("Still failing / not installed:\n  - " + "\n  - ".join(failed_packages or []) + "\n" if failed_packages else "")
+                + f"\nFinished at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+            )
+            return self._send_email(subject, body, attachment_path=log_path)
+        else:
+            subject = f"Softpack: recipe debug failed - {package}"
+            who = f"{sanger_id}@sanger.ac.uk" if sanger_id else self.sender_email
+            body = (
+                "Automated notification: a user ran a Softpack recipe debug flow, but it did not complete successfully.\n\n"
+                f"User: {who}\n"
+                f"Package: {package}\n"
+                f"Branch: {branch}\n\n"
+                f"Finished at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+            )
+            return self._send_email(subject, body, attachment_path=log_path)
+
 
 _notifier: EmailNotifier | None = None
 

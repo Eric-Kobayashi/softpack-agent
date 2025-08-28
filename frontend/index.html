@@ -6,6 +6,12 @@
     <title>Softpack Agent</title>
     <script defer src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
     <link rel="stylesheet" href="style.css" />
+    <style>
+      .input-group { display: block; }
+      .invalid-input { border-color: #dc3545; outline-color: #dc3545; }
+      .error-message { color: #dc3545; font-size: 12px; margin-top: 4px; }
+      .warning-box { background: #fff3cd; border: 1px solid #ffeeba; color: #856404; border-radius: 4px; }
+    </style>
   </head>
   <body x-bind:class="{ 'vibe-mode': vibe }">
     <div class="container">
@@ -32,25 +38,33 @@
 
       <div class="row">
         <div class="card stack" x-show="mode==='create'">
-          <div>
+          <div class="input-group">
             <label for="sanger_id">Sanger user id</label>
-            <input id="sanger_id" type="text" placeholder="e.g. eh19" x-model="createForm.sanger_id" required />
+            <input id="sanger_id" type="text" placeholder="e.g. eh19" x-model="createForm.sanger_id" required :class="createValidationAttempted && createForm.sanger_id.trim()==='' ? 'invalid-input' : ''" />
+            <div x-show="createValidationAttempted && createForm.sanger_id.trim()===''" class="error-message">Sanger user id is required</div>
           </div>
-          <div>
+          <div class="input-group">
             <label for="pkg">Package name</label>
-            <input id="pkg" type="text" placeholder="e.g. stunning-system" x-model="createForm.pkg" />
+            <input id="pkg" type="text" placeholder="e.g. stunning-system" x-model="createForm.pkg" :class="createValidationAttempted && createForm.pkg.trim()==='' ? 'invalid-input' : ''" />
+            <div x-show="createValidationAttempted && createForm.pkg.trim()===''" class="error-message">Package name is required</div>
+            <div x-show="createForm.pkg && (createForm.pkg.includes('.') || createForm.pkg.includes('_') || createForm.pkg.toLowerCase() !== createForm.pkg)" class="warning-box" style="margin-top: 10px; padding: 10px; font-size: 13px;">
+              <strong>Note:</strong> Spack recipe names convert . or _ to -, and convert uppercase to lowercase.
+            </div>
           </div>
-          <div>
+          <div class="input-group">
             <label for="url">Source URL</label>
-            <input id="url" type="text" placeholder="https://github.com/user/repo" x-model="createForm.url" />
+            <input id="url" type="text" placeholder="https://github.com/user/repo" x-model="createForm.url" :class="createValidationAttempted && createForm.url.trim()==='' ? 'invalid-input' : ''" />
+            <div x-show="createValidationAttempted && createForm.url.trim()===''" class="error-message">Source URL is required</div>
           </div>
-          <div>
+          <div class="input-group">
             <label for="pkg_type">Package type</label>
-            <select id="pkg_type" x-model="createForm.pkg_type">
+            <select id="pkg_type" x-model="createForm.pkg_type" :class="createValidationAttempted && createForm.pkg_type.trim()==='' ? 'invalid-input' : ''">
+              <option value="">— select —</option>
               <option value="python">python</option>
               <option value="r">r</option>
               <option value="other">other</option>
             </select>
+            <div x-show="createValidationAttempted && createForm.pkg_type.trim()===''" class="error-message">Package type is required</div>
           </div>
           <div>
             <label for="version">Version (optional)</label>
@@ -63,9 +77,25 @@
         </div>
 
         <div class="card stack" x-show="mode==='debug'">
-          <div>
-            <label for="dbg_pkg">Spack package name (e.g. py-foo, r-bar)</label>
-            <input id="dbg_pkg" type="text" placeholder="e.g. r-stunning-system" x-model="debugForm.pkg" />
+          <div class="input-group">
+            <label for="dbg_sanger_id">Sanger user id</label>
+            <input id="dbg_sanger_id" type="text" placeholder="e.g. eh19" x-model="debugForm.sanger_id" required :class="debugValidationAttempted && debugForm.sanger_id.trim()==='' ? 'invalid-input' : ''" />
+            <div x-show="debugValidationAttempted && debugForm.sanger_id.trim()===''" class="error-message">Sanger user id is required</div>
+          </div>
+          <div class="input-group">
+            <label for="dbg_pkg">Spack package name with optional version</label>
+            <input id="dbg_pkg" type="text" placeholder="e.g. py-foo, r-bar@1.2.3" x-model="debugForm.pkg" :class="debugValidationAttempted && (((debugForm.pkg||'').trim()==='' && (debugForm.env_url||'').trim()==='') || ((debugForm.pkg||'').trim()!=='' && (debugForm.env_url||'').trim()!=='')) ? 'invalid-input' : ''" />
+          </div>
+          <div class="input-group">
+            <label for="dbg_env_url">Softpack environment URL</label>
+            <input id="dbg_env_url" type="text" placeholder="https://apps.hgi.sanger.ac.uk/softpack/environments?envId=groups%2Fhgi%2Fpy-tre-all-1" x-model="debugForm.env_url" :class="debugValidationAttempted && ((((debugForm.pkg||'').trim()==='' && (debugForm.env_url||'').trim()==='') || ((debugForm.pkg||'').trim()!=='' && (debugForm.env_url||'').trim()!=='')) || (((debugForm.env_url||'').trim()!=='') && !((debugForm.env_url||'').trim().startsWith(envUrlRequiredPrefix)))) ? 'invalid-input' : ''" />
+            <small>Provide exactly one of package name or environment URL.</small>
+            <div x-show="debugValidationAttempted && (((debugForm.pkg||'').trim()==='' && (debugForm.env_url||'').trim()==='') || ((debugForm.pkg||'').trim()!=='' && (debugForm.env_url||'').trim()!==''))" class="error-message">
+              Provide exactly one of package name or environment URL
+            </div>
+            <div x-show="debugValidationAttempted && ((debugForm.env_url||'').trim()!=='' && !((debugForm.env_url||'').trim().startsWith(envUrlRequiredPrefix)))" class="error-message">
+              Environment URL must start with <code x-text="envUrlRequiredPrefix"></code>
+            </div>
           </div>
           <div class="actions">
             <button @click="submitDebug()" :disabled="busy">Debug</button>
@@ -109,8 +139,11 @@
           lastLogPath: '',
           es: null,
           esPath: '',
-          createForm: { sanger_id: '', pkg: '', url: '', pkg_type: 'r', version: '' },
-          debugForm: { pkg: '' },
+          createForm: { sanger_id: '', pkg: '', url: '', pkg_type: '', version: '' },
+          debugForm: { sanger_id: '', pkg: '', env_url: '' },
+          createValidationAttempted: false,
+          debugValidationAttempted: false,
+          envUrlRequiredPrefix: 'https://apps.hgi.sanger.ac.uk/softpack/environments?envId',
 
           toggleVibe() {
             this.vibe = !this.vibe;
@@ -125,8 +158,8 @@
           },
           pretty(obj) { try { return JSON.stringify(obj, null, 2); } catch { return String(obj); } },
 
-          resetCreate() { this.createForm = { sanger_id: '', pkg: '', url: '', pkg_type: 'r', version: '' }; this.result = null; this.lastLogPath=''; this.detachLogStream(); },
-          resetDebug() { this.debugForm = { pkg: '' }; this.result = null; this.lastLogPath=''; this.detachLogStream(); },
+          resetCreate() { this.createForm = { sanger_id: '', pkg: '', url: '', pkg_type: '', version: '' }; this.result = null; this.lastLogPath=''; this.createValidationAttempted=false; this.detachLogStream(); },
+          resetDebug() { this.debugForm = { sanger_id: '', pkg: '', env_url: '' }; this.result = null; this.lastLogPath=''; this.debugValidationAttempted=false; this.detachLogStream(); },
 
           async pollBusy() {
             try {
@@ -186,7 +219,12 @@
           async submitCreate() {
             this.busy = true; this.result = null;
             try {
-              if (!this.createForm.sanger_id.trim()) { this.busy = false; alert('Sanger user id is required'); return; }
+              this.createValidationAttempted = true;
+              const hasSanger = !!this.createForm.sanger_id.trim();
+              const hasPkg = !!this.createForm.pkg.trim();
+              const hasUrl = !!this.createForm.url.trim();
+              const hasType = !!this.createForm.pkg_type.trim();
+              if (!hasSanger || !hasPkg || !hasUrl || !hasType) { this.busy = false; return; }
               const payload = { sanger_id: this.createForm.sanger_id.trim(), pkg: this.createForm.pkg.trim(), url: this.createForm.url.trim(), pkg_type: this.createForm.pkg_type };
               if (this.createForm.version.trim() !== '') payload.version = this.createForm.version.trim();
               const res = await fetch(`${this.apiBase}/recipes/create`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -206,7 +244,15 @@
           async submitDebug() {
             this.busy = true; this.result = null;
             try {
-              const payload = { pkg: this.debugForm.pkg.trim() };
+              this.debugValidationAttempted = true;
+              const hasPkg = !!this.debugForm.pkg.trim();
+              const hasEnv = !!this.debugForm.env_url.trim();
+              const oneOfInvalid = (hasPkg && hasEnv) || (!hasPkg && !hasEnv);
+              const envPrefixInvalid = hasEnv && !this.debugForm.env_url.trim().startsWith(this.envUrlRequiredPrefix);
+              if (!this.debugForm.sanger_id.trim() || oneOfInvalid || envPrefixInvalid) { this.busy = false; return; }
+              const payload = { sanger_id: this.debugForm.sanger_id.trim() };
+              if (hasPkg) payload.pkg = this.debugForm.pkg.trim();
+              if (hasEnv) payload.env_url = this.debugForm.env_url.trim();
               const res = await fetch(`${this.apiBase}/recipes/debug`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
               const ct = (res.headers.get('content-type') || '').toLowerCase();
               if (ct.includes('application/json')) {

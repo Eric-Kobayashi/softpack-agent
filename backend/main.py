@@ -12,9 +12,13 @@ from backend import branches
 from backend import sources
 from typing import Any
 from backend.post_install import supervise_create_flow
+from backend.post_install import supervise_debug_flow
 import asyncio
 import os
 import time
+import subprocess
+import shlex
+from urllib.parse import urlparse, parse_qs, unquote
 
 app = FastAPI(title="Softpack Agent API")
 
@@ -121,7 +125,9 @@ class CreateRecipeRequest(BaseModel):
 
 
 class DebugRecipeRequest(BaseModel):
-    pkg: str
+    sanger_id: str
+    pkg: str | None = None
+    env_url: str | None = None
 
 
 def _canonical_spack_name(pkg: str, pkg_type: str) -> str:
@@ -203,32 +209,69 @@ async def debug_recipe(req: DebugRecipeRequest, background_tasks: BackgroundTask
     if TASK_LOCK.locked():
         raise HTTPException(status_code=409, detail="Another task is in progress; please try again later")
     await TASK_LOCK.acquire()
-    logger.info("/recipes/debug lock acquired for {pkg}", pkg=req.pkg)
+    logger.info("/recipes/debug lock acquired for {pkg}", pkg=(req.pkg or "<env>"))
+    if not (isinstance(req.sanger_id, str) and req.sanger_id.strip()):
+        raise HTTPException(status_code=422, detail="sanger_id is required")
+    has_pkg = isinstance(req.pkg, str) and bool(req.pkg.strip())
+    has_env = isinstance(req.env_url, str) and bool(req.env_url.strip())
+    if has_pkg == has_env:
+        # Either both provided or neither provided
+        raise HTTPException(status_code=422, detail="Provide exactly one of pkg or env_url")
     try:
-        do_pypi = req.pkg.startswith("py-")
-        original_for_pypi = req.pkg[3:] if do_pypi and req.pkg.startswith("py-") else req.pkg
-        ctx = await sources.gather_context(
-            original_pkg_name=original_for_pypi,
-            canonical_pkg_name=req.pkg,
-            do_pypi=do_pypi,
-        )
-        branch = branches.create_branch_for_debug(req.pkg)
-        context_lines = _format_context(ctx)
-        prompt = (
-            f"Try installing and validating {req.pkg} and debug the errors iteratively, until it succeeds.\n"
-            f"{context_lines}"
-        )
-        result = codex.start_exec(prompt=prompt, mode="debug", pkg=req.pkg)
-        pid = result.get("pid")
-        # Release the lock when this debug run completes
-        def _wait_and_release() -> None:
-            try:
-                _wait_for_pid_exit(pid)
-            finally:
+        if has_pkg:
+            do_pypi = req.pkg.startswith("py-")
+            original_for_pypi = req.pkg[3:] if do_pypi and req.pkg.startswith("py-") else req.pkg
+            ctx = await sources.gather_context(
+                original_pkg_name=original_for_pypi,
+                canonical_pkg_name=req.pkg,
+                do_pypi=do_pypi,
+            )
+            branch = branches.create_branch_for_debug(req.pkg)
+            context_lines = _format_context(ctx)
+            prompt = (
+                f"Try installing and validating {req.pkg} and debug the errors iteratively, until it succeeds.\n"
+                f"{context_lines}"
+            )
+            result = codex.start_exec(prompt=prompt, mode="debug", pkg=req.pkg)
+            pid = result.get("pid")
+            log = result.get("log")
+            # Supervise and notify, then release lock
+            def _wrap_supervise_and_release() -> None:
+                try:
+                    logger.info("supervise_debug_flow starting for {spack}", spack=req.pkg)
+                    supervise_debug_flow(req.pkg, pid, branch, log, req.sanger_id, env_url=None)
+                finally:
+                    if TASK_LOCK.locked():
+                        logger.info("releasing lock for debug {pkg}", pkg=req.pkg)
+                        TASK_LOCK.release()
+            background_tasks.add_task(_wrap_supervise_and_release)
+        else:
+            # Environment URL flow: derive branch suffix from envId if possible
+            target_slug = _env_slug_from_url(req.env_url) or "env"
+            branch = branches.create_branch_for_debug(target_slug)
+            logdir = _download_spack_logs_via_helper(req.env_url)
+            if not (isinstance(logdir, str) and os.path.isdir(logdir)):
                 if TASK_LOCK.locked():
-                    logger.info("releasing lock for debug {pkg}", pkg=req.pkg)
                     TASK_LOCK.release()
-        background_tasks.add_task(_wait_and_release)
+                raise HTTPException(status_code=500, detail="Failed to download environment logs")
+            prompt = (
+                f"A Softpack environment build failed; the environment logs have been downloaded locally to {logdir}.\n"
+                f"Use these logs to identify failing Spack package(s) and fix recipe(s) iteratively until installation succeeds.\n"
+                f"Start by inspecting the contents of {logdir}.\n"
+            )
+            result = codex.start_exec(prompt=prompt, mode="debug", pkg="env")
+            pid = result.get("pid")
+            log = result.get("log")
+            # Supervise and notify, then release lock (package is unknown; use 'env')
+            def _wrap_supervise_and_release_env() -> None:
+                try:
+                    logger.info("supervise_debug_flow starting for env using logs at {path}", path=logdir)
+                    supervise_debug_flow("env", pid, branch, log, req.sanger_id, env_url=req.env_url)
+                finally:
+                    if TASK_LOCK.locked():
+                        logger.info("releasing lock for debug env")
+                        TASK_LOCK.release()
+            background_tasks.add_task(_wrap_supervise_and_release_env)
     except Exception as e:
         if TASK_LOCK.locked():
             TASK_LOCK.release()
@@ -273,6 +316,45 @@ def _proc_state(pid: int) -> str | None:
         pass
     return None
 
+
+def _download_spack_logs_via_helper(env_url: str) -> str | None:
+    """Use the helpers.sh download_spack_logs to fetch logs and return the local folder path."""
+    try:
+        quoted = shlex.quote(env_url)
+        cmd = (
+            f"source /home/ubuntu/work/softpack-agent/helpers.sh; "
+            f"download_spack_logs {quoted} >/dev/null 2>&1; "
+            f"echo $logdir"
+        )
+        proc = subprocess.run(["bash", "-lc", cmd], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=900)
+        out = (proc.stdout or "").strip()
+        last = out.splitlines()[-1].strip() if out else ""
+        if last and os.path.isdir(last):
+            return last
+    except Exception:
+        pass
+    return None
+
+
+def _env_slug_from_url(env_url: str) -> str | None:
+    """Parse envId from the URL and convert to a safe slug. Returns None on failure."""
+    try:
+        parsed = urlparse(env_url)
+        env_id = parse_qs(parsed.query).get("envId", [None])[0]
+        if not env_id:
+            return None
+        decoded = unquote(env_id).strip().lower()
+        if not decoded:
+            return None
+        for ch in ["\\", "/", " ", "_", ".", ":", "@"]:
+            decoded = decoded.replace(ch, "-")
+        slug = "".join(c for c in decoded if (c.isalnum() or c == "-"))
+        while "--" in slug:
+            slug = slug.replace("--", "-")
+        slug = slug.strip("-")
+        return slug or None
+    except Exception:
+        return None
 
 def _wait_for_pid_exit(pid: int | None, poll_interval_s: float = 2.0, timeout_s: int | None = None) -> None:
     if not isinstance(pid, int) or pid <= 0:

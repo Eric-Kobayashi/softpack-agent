@@ -18,22 +18,6 @@ This guide for creating and debugging Spack packages. Follow these steps exactly
 8) Always follow the below Debugging Workflow to install and validate the package, do not ask for confirmation.
 
 ## Debugging Workflow (Debugger)
-1) Install directly: `spack install {pkg}` (don’t pre-concretize).
-2) If debugging an environment via URL: `source ./helpers.sh && download_spack_logs <url>`.
-3) On failure: read logs, fix the recipe, retry install. Never kill other Spack processes if DB is locked; wait or time out.
-4) On success: capture install hash, set `install_hash_short` to first 7 chars, then validate:
-   `singularity exec --bind /mnt/data /home/ubuntu/spack.sif bash -c "source <(/opt/spack/bin/spack load --sh /{install_hash_short}); {script}"`
-   - R script: `Rscript -e "library({pkg})"`
-   - Python script: commonly `python -c "import {pkg}"` (confirm from homepage/PyPI)
-5) If validation fails: `spack uninstall -y --all --dependents {(py-/r-)pkg}`, fix, reinstall, revalidate.
-6) If dependencies or versions are missing, follow the above Creator workflow to add or edit recipes, then continue debugging.
-7) When validated, commit related changes with a clear summary.
-5) Else create from URL/tags: find a release tarball (e.g., `<url>/releases`), then `spack create --skip-editor -b <tar.gz-url>` and complete the recipe following `example-recipes/` patterns.
-6) If no releases: from the repo URL run `source ./helpers.sh && get_latest_commit {repo_url}`, then add `version("YYYYMMDD", commit="<full_commit_hash>")` using the commit date as the version id.
-7) Normalize names: Python `py-`, R `r-`, others as-is. Use full commit hashes; gate optional deps with variants; apply version guards with `when`.
-8) Always follow the below Debugging Workflow to install and validate the package, do not ask for confirmation.
-
-## Debugging Workflow (Debugger)
 1) Install directly: `spack install {pkg}` (don’t pre-concretize). Spack installation may take very long time, please be patient.
 2) If debugging an environment via URL: `source ./helpers.sh && download_spack_logs <url>`.
 3) On failure: read logs, fix the recipe, retry install. Never kill other Spack processes if DB is locked; wait or time out.
@@ -72,3 +56,4 @@ def install_test(self):
 ## Other Guidelines
 - Only change recipe files in spack-repo/, do not edit other files in the current repo. Except You can also use /tmp for testing.
 - the spack-repo repository has a pre-commit hook that checks for if the package has been installed and will fail if it has not, please do not use --no-verify to override this.
+- Under no circumstances should you ask for confirmation or preference for further actions from the user for any action, there is no user interaction, because you are running inside an automated pipeline. Always make the changes that you suggest and proceed.

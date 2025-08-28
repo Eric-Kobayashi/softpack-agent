@@ -26,6 +26,7 @@ def _create_branch_name(prefix: str, pkg: str) -> str:
 
 def create_branch_for_create(pkg: str) -> str:
     branch = _create_branch_name("add-recipe", pkg)
+    _run_git(["reset", "--hard", "origin/main"])
     _run_git(["checkout", "main"])  # align with upstream
     _run_git(["pull"])               # update
     _run_git(["checkout", "-b", branch])
@@ -35,6 +36,7 @@ def create_branch_for_create(pkg: str) -> str:
 
 def create_branch_for_debug(pkg: str) -> str:
     branch = _create_branch_name("debug-recipe", pkg)
+    _run_git(["reset", "--hard", "origin/main"])
     _run_git(["checkout", "main"])  # align with upstream
     _run_git(["pull"])               # update
     _run_git(["checkout", "-b", branch])

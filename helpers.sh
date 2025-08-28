@@ -82,7 +82,8 @@ download_spack_logs() {
     
     # Clean up existing logs directory
     echo "Cleaning up existing logs directory..."
-    rm -rf /tmp/spack-logs/
+    logid=$(uuidgen)
+    logdir="/tmp/spack-logs-$logid"
     
     # List logs in S3
     echo "Listing logs in S3..."
@@ -90,9 +91,9 @@ download_spack_logs() {
     
     # Download logs from S3
     echo "Downloading logs from S3..."
-    aws s3 cp "s3://spack/builds/${failed_env}/logs/" /tmp/spack-logs/ --recursive
+    aws s3 cp "s3://spack/builds/${failed_env}/logs/" $logdir --recursive
     
-    echo "Logs downloaded to /tmp/spack-logs/ directory"
+    echo "Logs downloaded to $logdir directory"
     echo "download_spack_logs: done"
 }
 
