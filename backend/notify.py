@@ -89,7 +89,7 @@ class EmailNotifier:
         If env_url is provided, treat as environment debug; otherwise package debug.
         """
         if env_url:
-            subject = "Softpack: environment debug successful"
+            subject = "Environment debug successful"
             who = f"{sanger_id}@sanger.ac.uk" if sanger_id else self.sender_email
             body = (
                 "Automated notification: Softpack environment debug completed successfully.\n\n"
@@ -103,7 +103,7 @@ class EmailNotifier:
             )
             return self._send_email(subject, body, attachment_path=log_path)
         else:
-            subject = f"Softpack: recipe debug successful - {package}"
+            subject = f"Recipe debug successful - {package}"
             who = f"{sanger_id}@sanger.ac.uk" if sanger_id else self.sender_email
             body = (
                 "Automated notification: a user ran a Softpack recipe debug flow which completed successfully.\n\n"
