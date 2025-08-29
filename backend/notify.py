@@ -50,6 +50,11 @@ class EmailNotifier:
         pr_url = f"https://github.com/wtsi-hgi/spack-repo/compare/main...{branch}"
         who = f"{sanger_id}@sanger.ac.uk" if sanger_id else (sender_email or self.sender_email)
         body = (
+            # User-facing paragraph
+            f"Dear {sanger_id},\n\n"
+            f"Your Softpack recipe for '{package}' has been generated. Please wait while the HGI team validates the changes and opens a pull request. You can follow progress via the PR link below. If you are curious about how the recipe was generated, you can inspect the attached log.\n\n"
+            # Service-desk paragraph (existing details)
+            "For HGI service desk:\n\n"
             "Automated notification: a user attempted to create a new Softpack recipe.\n\n"
             f"User: {who}\n"
             f"Package: {package}\n"
@@ -63,6 +68,11 @@ class EmailNotifier:
         subject = f"Softpack: recipe creation attempt failed - {package}"
         who = f"{sanger_id}@sanger.ac.uk" if sanger_id else (sender_email or self.sender_email)
         body = (
+            # User-facing paragraph
+            f"Dear {sanger_id},\n"
+            f"We attempted to generate your Softpack recipe for '{package}', but the process did not complete successfully yet. The HGI team will review the attached log and follow up. \n\n"
+            # Service-desk paragraph (existing details)
+            "For HGI service desk:\n"
             "Automated notification: a user attempted to create a new Softpack recipe, but the attempt did not complete successfully.\n\n"
             f"User: {who}\n"
             f"Package: {package}\n"

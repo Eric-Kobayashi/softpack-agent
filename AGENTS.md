@@ -1,13 +1,13 @@
 # Repository Guidelines
 
-This guide for creating and debugging Spack packages. Follow these steps exactly; the creation and debugging flows can call each other when needed.
+This guide for creating and debugging Spack packages. Follow these steps exactly; the creation and debugging flows can call each other when needed. **Important: Under no circumstances should you ask for confirmation or preference for further actions from the user for any action, there is no user interaction, because you are running inside an automated pipeline. Always make the changes that you suggest and proceed.**
 
 ## Project Structure
 - `spack-repo/`: Local Spack repo (packages under `spack-repo/packages/<name>/package.py`).
 - `helpers.sh`: Utilities used by both workflows: `official_fetch`, `pypi_create`, `download_spack_logs` (run `source helpers.sh`).
 - `example-recipes/`: Patterns to follow for recipe layout and fields.
 
-## Create Guide (Creator)
+## Creation Workflow (Creator)
 1) If the package is in our spack-repo, you can start with modifying it straight away.
 2) If the package does not exists in our spack-repo, and exists on PyPI, you can create a new recipe for it by `source ./helpers.sh && pypi_create {pypi_name}`.
 3) If the package does not exists in our spack-repo, but exists in the official Spack repo and does not exists on PyPI or is not a python package, fetch it to our repo before modifying: `source ./helpers.sh && official_fetch {pkg}`.
@@ -18,7 +18,7 @@ This guide for creating and debugging Spack packages. Follow these steps exactly
 8) Always follow the below Debugging Workflow to install and validate the package, do not ask for confirmation.
 
 ## Debugging Workflow (Debugger)
-1) Install directly: `spack install {pkg}` (don’t pre-concretize). Spack installation may take very long time, please be patient.
+1) Install directly: `spack install {pkg}` (don’t pre-concretize). Spack installation may take very long time, especially for cuda related packages (more than 12 hours), please be patient.
 2) If debugging an environment via URL: `source ./helpers.sh && download_spack_logs <url>`.
 3) On failure: read logs, fix the recipe, retry install. Never kill other Spack processes if DB is locked; wait or time out.
 4) On success: capture install hash, set `install_hash_short` to first 7 chars, then validate:
@@ -56,4 +56,4 @@ def install_test(self):
 ## Other Guidelines
 - Only change recipe files in spack-repo/, do not edit other files in the current repo. Except You can also use /tmp for testing.
 - the spack-repo repository has a pre-commit hook that checks for if the package has been installed and will fail if it has not, please do not use --no-verify to override this.
-- Under no circumstances should you ask for confirmation or preference for further actions from the user for any action, there is no user interaction, because you are running inside an automated pipeline. Always make the changes that you suggest and proceed.
+
