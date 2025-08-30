@@ -66,9 +66,10 @@ download_spack_logs() {
         return 1
     fi
     
-    # Extract environment string from URL
-    local env_str=$(echo "$url" | cut -d'=' -f2)
-    env_str=$(echo "$env_str" | sed 's/%2F/\//g')
+    # Extract environment string from URL (robustly get envId regardless of param order)
+    local env_str=$(echo "$url" | sed -n 's/.*[?&]envId=\([^&]*\).*/\1/p')
+    # Decode encoded path separators (handle both %2F and %2f)
+    env_str=$(echo "$env_str" | sed -E 's/%2[Ff]/\//g')
     
     # Extract version
     local version=$(echo "$env_str" | rev | cut -d'-' -f1 | rev)
@@ -84,14 +85,40 @@ download_spack_logs() {
     echo "Cleaning up existing logs directory..."
     logid=$(uuidgen)
     logdir="/tmp/spack-logs-$logid"
+    mkdir -p "$logdir"
     
-    # List logs in S3
-    echo "Listing logs in S3..."
-    aws s3 ls "s3://spack/builds/${failed_env}/logs/"
-    
-    # Download logs from S3
+    # Try multiple likely S3 prefixes to find where logs are stored
+    echo "Probing S3 for logs..."
+    base_prefix="s3://spack/builds"
+    candidates=(
+        "$base_prefix/${failed_env}/logs/"
+        "$base_prefix/${failed_env}/"
+        "$base_prefix/${failed_env}-scripts/logs/"
+        "$base_prefix/${failed_env}-scripts/"
+        "$base_prefix/${env_str}/logs/"
+        "$base_prefix/${env_str}/"
+    )
+
+    found_prefix=""
+    for p in "${candidates[@]}"; do
+        echo "Checking $p"
+        if [ -n "$(aws s3 ls "$p")" ]; then
+            found_prefix="$p"
+            break
+        fi
+    done
+
+    if [ -z "$found_prefix" ]; then
+        echo "No logs found under any of the expected prefixes. Tried:"
+        for p in "${candidates[@]}"; do
+            echo "  - $p"
+        done
+        return 2
+    fi
+
+    echo "Found logs at: $found_prefix"
     echo "Downloading logs from S3..."
-    aws s3 cp "s3://spack/builds/${failed_env}/logs/" $logdir --recursive
+    aws s3 cp "$found_prefix" "$logdir" --recursive
     
     echo "Logs downloaded to $logdir directory"
     echo "download_spack_logs: done"
