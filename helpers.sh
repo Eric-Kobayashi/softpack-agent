@@ -91,12 +91,12 @@ download_spack_logs() {
     echo "Probing S3 for logs..."
     base_prefix="s3://spack/builds"
     candidates=(
-        "$base_prefix/${failed_env}/logs/"
         "$base_prefix/${failed_env}/"
-        "$base_prefix/${failed_env}-scripts/logs/"
+        "$base_prefix/${failed_env}/logs/"
         "$base_prefix/${failed_env}-scripts/"
-        "$base_prefix/${env_str}/logs/"
+        "$base_prefix/${failed_env}-scripts/logs/"
         "$base_prefix/${env_str}/"
+        "$base_prefix/${env_str}/logs/"
     )
 
     found_prefix=""
@@ -117,8 +117,92 @@ download_spack_logs() {
     fi
 
     echo "Found logs at: $found_prefix"
-    echo "Downloading logs from S3..."
-    aws s3 cp "$found_prefix" "$logdir" --recursive
+    # Determine base directory to look for builder.out
+    case "$found_prefix" in
+        */logs/)
+            base_dir="${found_prefix%logs/}"
+            ;;
+        *)
+            base_dir="$found_prefix"
+            ;;
+    esac
+
+    echo "Looking for builder.out at: ${base_dir}builder.out"
+    if aws s3 ls "${base_dir}builder.out" >/dev/null 2>&1; then
+        echo "Downloading builder.out..."
+        aws s3 cp "${base_dir}builder.out" "$logdir/builder.out"
+        echo "builder.out downloaded to $logdir/builder.out"
+
+        # Determine builder.out timestamp (for selecting matching spack logs)
+        builder_info=$(aws s3 ls "${base_dir}builder.out" | head -1)
+        builder_date=$(echo "$builder_info" | awk '{print $1}')
+        builder_time=$(echo "$builder_info" | awk '{print $2}')
+        if builder_epoch=$(date -d "$builder_date $builder_time" +%s 2>/dev/null); then
+            :
+        else
+            builder_epoch=""
+        fi
+
+        # Identify logs/ prefix
+        case "$found_prefix" in
+            */logs/)
+                logs_prefix="$found_prefix"
+                ;;
+            *)
+                logs_prefix="${base_dir}logs/"
+                ;;
+        esac
+
+        echo "Looking for spack logs at: $logs_prefix"
+        if [ -n "$builder_epoch" ] && [ -n "$(aws s3 ls "$logs_prefix" 2>/dev/null)" ]; then
+            threshold_seconds=600  # 10 minutes
+            matched=0
+            while read -r ldate ltime lsize lkey; do
+                [ -z "$lkey" ] && continue
+                # Only consider spack build logs
+                case "$lkey" in
+                    spack-build*|spack-*) ;;
+                    *) continue ;;
+                esac
+                # Parse log timestamp
+                if log_epoch=$(date -d "$ldate $ltime" +%s 2>/dev/null); then
+                    :
+                else
+                    continue
+                fi
+                delta=$(( builder_epoch - log_epoch ))
+                if [ $delta -lt 0 ]; then delta=$(( -delta )); fi
+                if [ $delta -le $threshold_seconds ]; then
+                    echo "Downloading $lkey (|Δt|=${delta}s) ..."
+                    aws s3 cp "${logs_prefix}${lkey}" "$logdir/${lkey}"
+                    matched=$(( matched + 1 ))
+                fi
+            done < <(aws s3 ls "$logs_prefix")
+
+            if [ "$matched" -eq 0 ]; then
+                echo "No spack logs within threshold (${threshold_seconds}s) of builder.out timestamp."
+                echo "Available files under $logs_prefix:"
+                aws s3 ls "$logs_prefix"
+            fi
+        else
+            echo "No logs listed under $logs_prefix or failed to parse builder.out time."
+        fi
+
+        # Also download singularity.def if present
+        echo "Looking for singularity.def at: ${base_dir}singularity.def"
+        if aws s3 ls "${base_dir}singularity.def" >/dev/null 2>&1; then
+            echo "Downloading singularity.def..."
+            aws s3 cp "${base_dir}singularity.def" "$logdir/singularity.def"
+            echo "singularity.def downloaded to $logdir/singularity.def"
+        else
+            echo "singularity.def not found under $base_dir"
+        fi
+    else
+        echo "builder.out not found under $base_dir"
+        echo "Available files at $found_prefix:"
+        aws s3 ls "$found_prefix"
+        return 3
+    fi
     
     echo "Logs downloaded to $logdir directory"
     echo "download_spack_logs: done"

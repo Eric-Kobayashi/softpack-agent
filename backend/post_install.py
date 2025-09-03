@@ -232,7 +232,7 @@ def _push_remaining_changes(branch: str) -> None:
 
 def _prompt_commit_and_push(branch: str) -> None:
     prompt = (
-        "Commit all local changes in the spack-repo, then push to origin. "
+        "If the installation of the changed recipe is successful, commit that recipe changes to the spack-repo, then push to origin (there is a pre-commit hook that will check if the recipe has been installed to help you). Otherwise, do not commit that recipe. Do the above for all the changed recipes."
         f"Ensure the current branch is {branch}. Use a concise, clear commit message summarizing the recipe changes."
     )
     result = codex.start_exec(prompt=prompt, mode="commit", pkg=branch)
