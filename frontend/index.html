@@ -69,9 +69,13 @@
             <label for="version">Version (optional)</label>
             <input id="version" type="text" placeholder="leave blank to auto/latest" x-model="createForm.version" />
           </div>
+          <div>
+            <label for="notes">Notes (optional)</label>
+            <input id="notes" type="text" placeholder="Optional notes" x-model="createForm.notes" />
+          </div>
           <div class="actions">
-            <button @click="submitCreate()" :disabled="busy">Create</button>
-            <button class="ghost" @click="resetCreate()" :disabled="busy">Reset</button>
+            <button @click="submitCreate()" :disabled="submittingCreate">Create</button>
+            <button class="ghost" @click="resetCreate()" :disabled="submittingCreate">Reset</button>
           </div>
         </div>
 
@@ -96,23 +100,61 @@
               Environment URL must start with <code x-text="envUrlRequiredPrefix"></code>
             </div>
           </div>
+          <div>
+            <label for="dbg_notes">Notes (optional)</label>
+            <input id="dbg_notes" type="text" placeholder="Optional notes" x-model="debugForm.notes" />
+          </div>
           <div class="actions">
-            <button @click="submitDebug()" :disabled="busy">Debug</button>
-            <button class="ghost" @click="resetDebug()" :disabled="busy">Reset</button>
+            <button @click="submitDebug()" :disabled="submittingDebug">Debug</button>
+            <button class="ghost" @click="resetDebug()" :disabled="submittingDebug">Reset</button>
           </div>
         </div>
       </div>
 
       <div class="card stack" style="margin-top: 16px;">
-        <div class="actions">
-          <span x-text="busy ? 'Working on a recipe…' : 'Available for request' "></span>
-        </div>
         <template x-if="result">
           <div class="stack">
             <div><strong>Response</strong></div>
             <pre x-text="pretty(result)"></pre>
           </div>
         </template>
+      </div>
+
+      <div class="card stack queue-card" x-bind:class="{ 'queue-empty': !(queueState.current) && queueState.length===0, 'queue-nonempty': (queueState.current) || queueState.length>0 }" style="margin-top: 16px;">
+        <div class="actions" style="justify-content: space-between; width: 100%;">
+          <div><strong>Queue</strong></div>
+          <div><small x-text="queueState.length + ' queued'"></small></div>
+        </div>
+        <div>
+          <div>
+            <strong>Current</strong>:
+            <template x-if="queueState.current">
+              <span>
+                <span x-text="queueState.current.summary"></span>
+                <small>
+                  by <span x-text="queueState.current.user || 'unknown'"></span>
+                  · started <span x-text="queueState.current.started_at"></span>
+                </small>
+              </span>
+            </template>
+            <template x-if="!queueState.current">
+              <span>idle</span>
+            </template>
+          </div>
+        </div>
+        <div>
+          <div><strong>Waiting</strong> <small x-show="queueState.queue.length===0">(empty)</small></div>
+          <template x-for="(item, idx) in queueState.queue" :key="item.id">
+            <div class="queue-item" style="display:flex; gap:8px; align-items: baseline;">
+              <small style="opacity:0.7; width: 28px;">#<span x-text="idx+1"></span></small>
+              <span x-text="item.summary"></span>
+              <small style="opacity:0.7;">
+                by <span x-text="item.user || 'unknown'"></span>
+                · enqueued <span x-text="item.enqueued_at"></span>
+              </small>
+            </div>
+          </template>
+        </div>
       </div>
 
       <div class="footer">
@@ -141,8 +183,11 @@
           lastLogPath: '',
           es: null,
           esPath: '',
-          createForm: { sanger_id: '', pkg: '', url: '', pkg_type: '', version: '' },
-          debugForm: { sanger_id: '', pkg: '', env_url: '' },
+          createForm: { sanger_id: '', pkg: '', url: '', pkg_type: '', version: '', notes: '' },
+          debugForm: { sanger_id: '', pkg: '', env_url: '', notes: '' },
+          submittingCreate: false,
+          submittingDebug: false,
+          queueState: { busy: false, current: null, queue: [], length: 0 },
           createValidationAttempted: false,
           debugValidationAttempted: false,
           envUrlRequiredPrefix: 'https://apps.hgi.sanger.ac.uk/softpack',
@@ -152,7 +197,7 @@
             if (this.vibe) {
               this.vibeVideoVisible = true;
               this.vibeBackground = false;
-              this.attachLogStream();
+              this.getLatestLogPath().then(() => this.attachLogStream());
               // optionally start playback when entering vibe mode
               this.playVibeVideo();
             } else {
@@ -178,8 +223,8 @@
           showVibeVideo() { this.vibeVideoVisible = true; },
           pretty(obj) { try { return JSON.stringify(obj, null, 2); } catch { return String(obj); } },
 
-          resetCreate() { this.createForm = { sanger_id: '', pkg: '', url: '', pkg_type: '', version: '' }; this.result = null; this.lastLogPath=''; this.createValidationAttempted=false; this.detachLogStream(); },
-          resetDebug() { this.debugForm = { sanger_id: '', pkg: '', env_url: '' }; this.result = null; this.lastLogPath=''; this.debugValidationAttempted=false; this.detachLogStream(); },
+          resetCreate() { this.createForm = { sanger_id: '', pkg: '', url: '', pkg_type: '', version: '', notes: '' }; this.result = null; this.lastLogPath=''; this.createValidationAttempted=false; this.detachLogStream(); },
+          resetDebug() { this.debugForm = { sanger_id: '', pkg: '', env_url: '', notes: '' }; this.result = null; this.lastLogPath=''; this.debugValidationAttempted=false; this.detachLogStream(); },
 
           async pollBusy() {
             try {
@@ -196,6 +241,13 @@
               if (res.ok) {
                 const data = await res.json();
                 this.busy = !!data.busy;
+                if (this.vibe && this.busy) {
+                  const before = this.lastLogPath;
+                  await this.getLatestLogPath();
+                  if (this.lastLogPath && this.lastLogPath !== before) {
+                    this.attachLogStream();
+                  }
+                }
               }
             } catch (e) { /* ignore */ }
           },
@@ -219,6 +271,33 @@
                 }
               };
               this.es.onerror = () => { /* auto-reconnect by browser; keep quiet */ };
+            } catch (e) { /* ignore */ }
+          },
+
+          async getLatestLogPath() {
+            try {
+              const res = await fetch(`${this.apiBase}/logs/latest`);
+              if (res.ok) {
+                const data = await res.json();
+                if (data && data.path && data.path !== this.lastLogPath) {
+                  this.lastLogPath = data.path;
+                }
+              }
+            } catch (e) { /* ignore */ }
+          },
+
+          async pollQueue() {
+            try {
+              const res = await fetch(`${this.apiBase}/status/queue`);
+              if (res.ok) {
+                const data = await res.json();
+                this.queueState = {
+                  busy: !!data.busy,
+                  current: data.current || null,
+                  queue: Array.isArray(data.queue) ? data.queue : [],
+                  length: Number.isFinite(data.length) ? data.length : (Array.isArray(data.queue) ? data.queue.length : 0)
+                };
+              }
             } catch (e) { /* ignore */ }
           },
 
@@ -248,16 +327,17 @@
           },
 
           async submitCreate() {
-            this.busy = true; this.result = null; this.showUserNotice = true;
+            this.submittingCreate = true; this.result = null; this.showUserNotice = true;
             try {
               this.createValidationAttempted = true;
               const hasSanger = !!this.createForm.sanger_id.trim();
               const hasPkg = !!this.createForm.pkg.trim();
               const hasUrl = !!this.createForm.url.trim();
               const hasType = !!this.createForm.pkg_type.trim();
-              if (!hasSanger || !hasPkg || !hasUrl || !hasType) { this.busy = false; return; }
+              if (!hasSanger || !hasPkg || !hasUrl || !hasType) { this.submittingCreate = false; return; }
               const payload = { sanger_id: this.createForm.sanger_id.trim(), pkg: this.createForm.pkg.trim(), url: this.createForm.url.trim(), pkg_type: this.createForm.pkg_type };
               if (this.createForm.version.trim() !== '') payload.version = this.createForm.version.trim();
+              if (this.createForm.notes.trim() !== '') payload.notes = this.createForm.notes.trim();
               const res = await fetch(`${this.apiBase}/recipes/create`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
               const ct = (res.headers.get('content-type') || '').toLowerCase();
               if (ct.includes('application/json')) {
@@ -269,21 +349,22 @@
                 this.result = { error: `Non-JSON response`, status: res.status, statusText: res.statusText, body: text.slice(0, 1000) };
               }
             } catch (e) { this.result = { error: String(e) }; }
-            finally { this.pollBusy(); }
+            finally { this.submittingCreate = false; this.pollBusy(); }
           },
 
           async submitDebug() {
-            this.busy = true; this.result = null; this.showUserNotice = true;
+            this.submittingDebug = true; this.result = null; this.showUserNotice = true;
             try {
               this.debugValidationAttempted = true;
               const hasPkg = !!this.debugForm.pkg.trim();
               const hasEnv = !!this.debugForm.env_url.trim();
               const oneOfInvalid = (hasPkg && hasEnv) || (!hasPkg && !hasEnv);
               const envPrefixInvalid = hasEnv && !this.debugForm.env_url.trim().startsWith(this.envUrlRequiredPrefix);
-              if (!this.debugForm.sanger_id.trim() || oneOfInvalid || envPrefixInvalid) { this.busy = false; return; }
+              if (!this.debugForm.sanger_id.trim() || oneOfInvalid || envPrefixInvalid) { this.submittingDebug = false; return; }
               const payload = { sanger_id: this.debugForm.sanger_id.trim() };
               if (hasPkg) payload.pkg = this.debugForm.pkg.trim();
               if (hasEnv) payload.env_url = this.debugForm.env_url.trim();
+              if ((this.debugForm.notes||'').trim() !== '') payload.notes = this.debugForm.notes.trim();
               const res = await fetch(`${this.apiBase}/recipes/debug`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
               const ct = (res.headers.get('content-type') || '').toLowerCase();
               if (ct.includes('application/json')) {
@@ -295,12 +376,24 @@
                 this.result = { error: `Non-JSON response`, status: res.status, statusText: res.statusText, body: text.slice(0, 1000) };
               }
             } catch (e) { this.result = { error: String(e) }; }
-            finally { this.pollBusy(); }
+            finally { this.submittingDebug = false; this.pollBusy(); }
           },
 
           init() {
             this.pollBusy();
+            this.getLatestLogPath().then(() => { if (this.vibe) this.attachLogStream(); });
+            this.pollQueue();
             setInterval(() => this.pollBusy(), 30000);
+            setInterval(() => this.pollQueue(), 10000);
+            setInterval(async () => {
+              if (this.vibe && this.busy) {
+                const before = this.lastLogPath;
+                await this.getLatestLogPath();
+                if (this.lastLogPath && this.lastLogPath !== before) {
+                  this.attachLogStream();
+                }
+              }
+            }, 10000);
           }
         }
       }

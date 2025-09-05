@@ -50,11 +50,14 @@ This guide for creating and debugging Spack packages. Follow these steps exactly
 @run_after("install")
 def install_test(self):
     with working_dir("spack-test", create=True):
-        # Add appropriate test script (e.g., Python import)
-        pass
+        # first check on its homepage whether it has a command line tool, for instance:
+        # `luca --help` for py-luca
+        # if it doesn't, fall back to a basic import test (e.g., Python import):
+        # python("-c", "import schemdraw")
 ```
 
 ## Other Guidelines
 - Only change recipe files in spack-repo/, do not edit other files in the current repo. Except You can also use /tmp for testing.
 - the spack-repo repository has a pre-commit hook that checks for if the package has been installed and will fail if it has not, please do not use --no-verify to override this.
+- Only pull package recipes from builtin Spack repo when it is necessary to modify it (for example if a version is not available, or there is a patch that is needed) - unmodified official Spack repo recipes will be used by Spack automatically if it is not in our custom repo.
 

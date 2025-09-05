@@ -11,6 +11,9 @@ from backend import codex
 from backend import branches
 from backend import sources
 from typing import Any
+from datetime import datetime
+from threading import Thread, Lock
+import uuid
 from backend.post_install import supervise_create_flow
 from backend.post_install import supervise_debug_flow
 import asyncio
@@ -56,6 +59,32 @@ async def index():
 @app.get("/status/busy")
 async def status_busy() -> dict[str, bool]:
     return {"busy": TASK_LOCK.locked()}
+
+
+@app.get("/status/queue")
+async def status_queue() -> dict[str, Any]:
+    with QUEUE_LOCK:
+        queued = [
+            {
+                "id": item.get("id"),
+                "kind": item.get("kind"),
+                "summary": item.get("summary"),
+                "enqueued_at": item.get("enqueued_at"),
+                "user": ((item.get("data") or {}).get("sanger_id")),
+            }
+            for item in TASK_QUEUE
+        ]
+        current = None
+        if CURRENT_TASK is not None:
+            current = {
+                "id": CURRENT_TASK.get("id"),
+                "kind": CURRENT_TASK.get("kind"),
+                "summary": CURRENT_TASK.get("summary"),
+                "started_at": CURRENT_TASK.get("started_at"),
+                "log": CURRENT_TASK.get("log"),
+                "user": CURRENT_TASK.get("user"),
+            }
+    return {"busy": TASK_LOCK.locked(), "current": current, "queue": queued, "length": len(queued)}
 
 
 def _ensure_log_path(path: str) -> Path:
@@ -112,8 +141,41 @@ async def stream_log(path: str):
     p = _ensure_log_path(path)
     return StreamingResponse(_sse_log_stream(p), media_type="text/event-stream")
 
+
+@app.get("/logs/latest")
+async def latest_log() -> dict[str, str]:
+    try:
+        logs_dir = Path("/home/ubuntu/work/softpack-agent/logs")
+        if not logs_dir.exists():
+            raise HTTPException(status_code=404, detail="no logs directory")
+        # Find newest *.log by modification time
+        # Exclude server logs; we only want agent run logs
+        excluded = {"backend.log", "worker.log"}
+        candidates = sorted(
+            [p for p in logs_dir.glob("*.log") if p.is_file() and p.name not in excluded],
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        if not candidates:
+            raise HTTPException(status_code=404, detail="no logs found")
+        latest = candidates[0].resolve()
+        # Ensure path stays under logs dir as defense-in-depth
+        if not str(latest).startswith(str(logs_dir.resolve())):
+            raise HTTPException(status_code=400, detail="invalid log path")
+        return {"path": str(latest)}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=500, detail="failed to read latest log")
+
 # Global single-task gate to avoid spack-repo branch conflicts
 TASK_LOCK: asyncio.Lock = asyncio.Lock()
+
+# Simple in-process FIFO queue and state for visibility
+QUEUE_LOCK: Lock = Lock()
+TASK_QUEUE: list[dict[str, Any]] = []
+CURRENT_TASK: dict[str, Any] | None = None
+WORKER_STARTED: bool = False
 
 
 class CreateRecipeRequest(BaseModel):
@@ -122,12 +184,14 @@ class CreateRecipeRequest(BaseModel):
     url: str
     pkg_type: str  # "python", "r", or "other"
     version: str | None = None
+    notes: str | None = None
 
 
 class DebugRecipeRequest(BaseModel):
     sanger_id: str
     pkg: str | None = None
     env_url: str | None = None
+    notes: str | None = None
 
 
 def _canonical_spack_name(pkg: str, pkg_type: str) -> str:
@@ -157,11 +221,6 @@ def _canonical_spack_name(pkg: str, pkg_type: str) -> str:
 
 @app.post("/recipes/create")
 async def create_recipe(req: CreateRecipeRequest, background_tasks: BackgroundTasks):
-    # Ensure only one task at a time
-    if TASK_LOCK.locked():
-        raise HTTPException(status_code=409, detail="Another task is in progress; please try again later")
-    await TASK_LOCK.acquire()
-    logger.info("/recipes/create lock acquired for {pkg} ({pkg_type})", pkg=req.pkg, pkg_type=req.pkg_type)
     # Validate sanger_id and pkg_type
     allowed = {"python", "r", "other"}
     if not (isinstance(req.sanger_id, str) and req.sanger_id.strip()):
@@ -170,46 +229,24 @@ async def create_recipe(req: CreateRecipeRequest, background_tasks: BackgroundTa
         raise HTTPException(status_code=422, detail=f"pkg_type must be one of {sorted(allowed)}")
 
     spack_name = _canonical_spack_name(req.pkg, req.pkg_type)
-
-    try:
-        do_pypi = req.pkg_type.lower() == "python"
-        ctx = await sources.gather_context(
-            original_pkg_name=req.pkg,
-            canonical_pkg_name=spack_name,
-            do_pypi=do_pypi,
-        )
-        branch = branches.create_branch_for_create(spack_name)
-        version_clause = f" version {req.version}" if req.version else ""
-        context_lines = _format_context(ctx)
-        prompt = (
-            f"Create a new recipe for {spack_name}{version_clause} from {req.url}.\n"
-            f"{context_lines}"
-        )
-        result = codex.start_exec(prompt=prompt, mode="add", pkg=spack_name)
-        # After creation completes, ensure it's installed; if not, run debug cycles (max 3)
-        def _wrap_supervise_and_release() -> None:
-            try:
-                logger.info("supervise_create_flow starting for {spack}", spack=spack_name)
-                supervise_create_flow(spack_name, result.get("pid"), branch, result.get("log"), req.sanger_id)
-            finally:
-                if TASK_LOCK.locked():
-                    logger.info("releasing lock for {spack}", spack=spack_name)
-                    TASK_LOCK.release()
-        background_tasks.add_task(_wrap_supervise_and_release)
-    except Exception as e:
-        if TASK_LOCK.locked():
-            TASK_LOCK.release()
-        raise HTTPException(status_code=500, detail=str(e))
-    return {"status": "started", "spack_name": spack_name, "branch": branch, **result}
+    item_id, position = _enqueue_task(
+        "create",
+        f"create {spack_name}",
+        {
+            "sanger_id": req.sanger_id,
+            "pkg": req.pkg,
+            "url": req.url,
+            "pkg_type": req.pkg_type,
+            "version": req.version,
+            "notes": req.notes,
+        },
+    )
+    logger.info("enqueued create for {spack} position={pos}", spack=spack_name, pos=position)
+    return {"status": "queued", "spack_name": spack_name, "id": item_id, "position": position}
 
 
 @app.post("/recipes/debug")
 async def debug_recipe(req: DebugRecipeRequest, background_tasks: BackgroundTasks):
-    # Ensure only one task at a time
-    if TASK_LOCK.locked():
-        raise HTTPException(status_code=409, detail="Another task is in progress; please try again later")
-    await TASK_LOCK.acquire()
-    logger.info("/recipes/debug lock acquired for {pkg}", pkg=(req.pkg or "<env>"))
     if not (isinstance(req.sanger_id, str) and req.sanger_id.strip()):
         raise HTTPException(status_code=422, detail="sanger_id is required")
     has_pkg = isinstance(req.pkg, str) and bool(req.pkg.strip())
@@ -217,66 +254,24 @@ async def debug_recipe(req: DebugRecipeRequest, background_tasks: BackgroundTask
     if has_pkg == has_env:
         # Either both provided or neither provided
         raise HTTPException(status_code=422, detail="Provide exactly one of pkg or env_url")
-    try:
-        if has_pkg:
-            do_pypi = req.pkg.startswith("py-")
-            original_for_pypi = req.pkg[3:] if do_pypi and req.pkg.startswith("py-") else req.pkg
-            ctx = await sources.gather_context(
-                original_pkg_name=original_for_pypi,
-                canonical_pkg_name=req.pkg,
-                do_pypi=do_pypi,
-            )
-            branch = branches.create_branch_for_debug(req.pkg)
-            context_lines = _format_context(ctx)
-            prompt = (
-                f"Try installing and validating {req.pkg} and debug the errors iteratively, until it succeeds.\n"
-                f"{context_lines}"
-            )
-            result = codex.start_exec(prompt=prompt, mode="debug", pkg=req.pkg)
-            pid = result.get("pid")
-            log = result.get("log")
-            # Supervise and notify, then release lock
-            def _wrap_supervise_and_release() -> None:
-                try:
-                    logger.info("supervise_debug_flow starting for {spack}", spack=req.pkg)
-                    supervise_debug_flow(req.pkg, pid, branch, log, req.sanger_id, env_url=None)
-                finally:
-                    if TASK_LOCK.locked():
-                        logger.info("releasing lock for debug {pkg}", pkg=req.pkg)
-                        TASK_LOCK.release()
-            background_tasks.add_task(_wrap_supervise_and_release)
-        else:
-            # Environment URL flow: derive branch suffix from envId if possible
-            target_slug = _env_slug_from_url(req.env_url) or "env"
-            branch = branches.create_branch_for_debug(target_slug)
-            logdir = _download_spack_logs_via_helper(req.env_url)
-            if not (isinstance(logdir, str) and os.path.isdir(logdir)):
-                if TASK_LOCK.locked():
-                    TASK_LOCK.release()
-                raise HTTPException(status_code=500, detail="Failed to download environment logs")
-            prompt = (
-                f"A Softpack environment build failed; the environment logs have been downloaded locally to {logdir}.\n"
-                f"Use these logs to identify failing Spack package(s) and fix recipe(s) iteratively until installation succeeds.\n"
-                f"Start by inspecting the contents of {logdir}.\n"
-            )
-            result = codex.start_exec(prompt=prompt, mode="debug", pkg="env")
-            pid = result.get("pid")
-            log = result.get("log")
-            # Supervise and notify, then release lock (package is unknown; use 'env')
-            def _wrap_supervise_and_release_env() -> None:
-                try:
-                    logger.info("supervise_debug_flow starting for env using logs at {path}", path=logdir)
-                    supervise_debug_flow("env", pid, branch, log, req.sanger_id, env_url=req.env_url)
-                finally:
-                    if TASK_LOCK.locked():
-                        logger.info("releasing lock for debug env")
-                        TASK_LOCK.release()
-            background_tasks.add_task(_wrap_supervise_and_release_env)
-    except Exception as e:
-        if TASK_LOCK.locked():
-            TASK_LOCK.release()
-        raise HTTPException(status_code=500, detail=str(e))
-    return {"status": "started", "branch": branch, **result}
+
+    if has_pkg:
+        summary = f"debug {req.pkg}"
+    else:
+        summary = f"debug env:{_env_slug_from_url(req.env_url) or 'env'}"
+
+    item_id, position = _enqueue_task(
+        "debug",
+        summary,
+        {
+            "sanger_id": req.sanger_id,
+            "pkg": req.pkg,
+            "env_url": req.env_url,
+            "notes": req.notes,
+        },
+    )
+    logger.info("enqueued debug request: {summary} position={pos}", summary=summary, pos=position)
+    return {"status": "queued", "id": item_id, "position": position}
 
 
 def _format_context(ctx: dict[str, Any]) -> str:
@@ -373,7 +368,175 @@ def _wait_for_pid_exit(pid: int | None, poll_interval_s: float = 2.0, timeout_s:
         time.sleep(poll_interval_s)
 
 
-    
+# --- Simple background worker to process queued tasks ---
+APP_LOOP: asyncio.AbstractEventLoop | None = None
+
+
+def _enqueue_task(kind: str, summary: str, data: dict[str, Any]) -> tuple[str, int]:
+    item_id = uuid.uuid4().hex[:12]
+    item = {
+        "id": item_id,
+        "kind": kind,
+        "summary": summary,
+        "data": data,
+        "enqueued_at": datetime.utcnow().isoformat(),
+    }
+    with QUEUE_LOCK:
+        TASK_QUEUE.append(item)
+        position = len(TASK_QUEUE)
+    return item_id, position
+
+
+async def _acquire_task_lock() -> None:
+    await TASK_LOCK.acquire()
+
+
+async def _release_task_lock_if_locked() -> None:
+    if TASK_LOCK.locked():
+        TASK_LOCK.release()
+
+
+def _queue_worker() -> None:
+    global CURRENT_TASK
+    while True:
+        try:
+            # Fetch next task
+            with QUEUE_LOCK:
+                if not TASK_QUEUE:
+                    next_item = None
+                else:
+                    next_item = TASK_QUEUE.pop(0)
+                    CURRENT_TASK = {
+                        "id": next_item.get("id"),
+                        "kind": next_item.get("kind"),
+                        "summary": next_item.get("summary"),
+                        "started_at": datetime.utcnow().isoformat(),
+                        "user": ((next_item.get("data") or {}).get("sanger_id")),
+                    }
+            if not next_item:
+                time.sleep(0.2)
+                continue
+
+            # Acquire the async lock via the main loop
+            if APP_LOOP is not None:
+                asyncio.run_coroutine_threadsafe(_acquire_task_lock(), APP_LOOP).result()
+
+            kind = next_item.get("kind")
+            data = next_item.get("data") or {}
+            try:
+                if kind == "create":
+                    # Build context and prompt
+                    spack_name = _canonical_spack_name(data["pkg"], data["pkg_type"])  # type: ignore[index]
+                    do_pypi = (data.get("pkg_type", "").lower() == "python")
+                    ctx = asyncio.run(sources.gather_context(
+                        original_pkg_name=data["pkg"],  # type: ignore[index]
+                        canonical_pkg_name=spack_name,
+                        do_pypi=do_pypi,
+                    ))
+                    branch = branches.create_branch_for_create(spack_name)
+                    version_clause = f" version {data.get('version')}" if data.get("version") else ""
+                    context_lines = _format_context(ctx)
+                    prompt = (
+                        f"Create a new recipe for {spack_name}{version_clause} from {data['url']}\n"  # type: ignore[index]
+                        f"{context_lines}"
+                    )
+                    notes = str(data.get("notes") or "").strip()
+                    if notes:
+                        prompt = prompt + f"\nAdditional notes: {notes}"
+                    result = codex.start_exec(prompt=prompt, mode="add", pkg=spack_name)
+                    try:
+                        with QUEUE_LOCK:
+                            if CURRENT_TASK is not None:
+                                CURRENT_TASK["log"] = result.get("log")
+                    except Exception:
+                        pass
+                    supervise_create_flow(spack_name, result.get("pid"), branch, result.get("log"), data.get("sanger_id"))
+                elif kind == "debug":
+                    has_pkg = isinstance(data.get("pkg"), str) and bool((data.get("pkg") or "").strip())
+                    if has_pkg:
+                        pkg = data.get("pkg")
+                        do_pypi = str(pkg).startswith("py-")
+                        original_for_pypi = str(pkg)[3:] if do_pypi and str(pkg).startswith("py-") else str(pkg)
+                        ctx = asyncio.run(sources.gather_context(
+                            original_pkg_name=original_for_pypi,
+                            canonical_pkg_name=str(pkg),
+                            do_pypi=do_pypi,
+                        ))
+                        branch = branches.create_branch_for_debug(str(pkg))
+                        context_lines = _format_context(ctx)
+                        prompt = (
+                            f"Try installing and validating {pkg} and debug the errors iteratively, until it succeeds.\n"
+                            f"{context_lines}"
+                        )
+                        notes = str(data.get("notes") or "").strip()
+                        if notes:
+                            prompt = prompt + f"\nAdditional notes: {notes}"
+                        result = codex.start_exec(prompt=prompt, mode="debug", pkg=str(pkg))
+                        try:
+                            with QUEUE_LOCK:
+                                if CURRENT_TASK is not None:
+                                    CURRENT_TASK["log"] = result.get("log")
+                        except Exception:
+                            pass
+                        supervise_debug_flow(str(pkg), result.get("pid"), branch, result.get("log"), data.get("sanger_id"), env_url=None)
+                    else:
+                        env_url = str(data.get("env_url"))
+                        target_slug = _env_slug_from_url(env_url) or "env"
+                        branch = branches.create_branch_for_debug(target_slug)
+                        logdir = _download_spack_logs_via_helper(env_url)
+                        if not (isinstance(logdir, str) and os.path.isdir(logdir)):
+                            raise RuntimeError("Failed to download environment logs")
+                        prompt = (
+                            f"A Softpack environment build failed; the environment logs have been downloaded locally to {logdir}.\n"
+                            f"Use these logs to identify failing Spack package(s) and fix recipe(s) iteratively until installation succeeds.\n"
+                            f"Start by inspecting the contents of {logdir}.\n"
+                        )
+                        notes = str(data.get("notes") or "").strip()
+                        if notes:
+                            prompt = prompt + f"\nAdditional notes: {notes}"
+                        result = codex.start_exec(prompt=prompt, mode="debug", pkg="env")
+                        try:
+                            with QUEUE_LOCK:
+                                if CURRENT_TASK is not None:
+                                    CURRENT_TASK["log"] = result.get("log")
+                        except Exception:
+                            pass
+                        supervise_debug_flow("env", result.get("pid"), branch, result.get("log"), data.get("sanger_id"), env_url=env_url)
+                else:
+                    logger.warning("unknown task kind: {kind}", kind=kind)
+            finally:
+                # Release lock and clear current
+                if APP_LOOP is not None:
+                    asyncio.run_coroutine_threadsafe(_release_task_lock_if_locked(), APP_LOOP).result()
+                with QUEUE_LOCK:
+                    CURRENT_TASK = None
+        except Exception as e:
+            logger.exception("Queue worker error: {err}", err=e)
+            # Ensure we do not hold the lock on exceptions
+            try:
+                if APP_LOOP is not None:
+                    asyncio.run_coroutine_threadsafe(_release_task_lock_if_locked(), APP_LOOP).result()
+            except Exception:
+                pass
+            with QUEUE_LOCK:
+                CURRENT_TASK = None
+            time.sleep(0.5)
+
+
+def _start_worker_once() -> None:
+    global WORKER_STARTED
+    if WORKER_STARTED:
+        return
+    t = Thread(target=_queue_worker, name="queue-worker", daemon=True)
+    t.start()
+    WORKER_STARTED = True
+
+
+@app.on_event("startup")
+async def _startup_event() -> None:
+    global APP_LOOP
+    APP_LOOP = asyncio.get_running_loop()
+    _start_worker_once()
 
 
 if __name__ == "__main__":

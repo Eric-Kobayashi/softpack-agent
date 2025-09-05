@@ -85,3 +85,7 @@ iframe { width: 100%; aspect-ratio: 16 / 9; border: none; border-radius: 12px; }
 .notice .notice-close { margin-left: auto; background: transparent; border: 0; color: inherit; cursor: pointer; font-weight: 600; }
 
 
+/* Queue card state coloring */
+.queue-card.queue-empty { border-left: 4px solid #19c37d; }
+.queue-card.queue-nonempty { border-left: 4px solid #f59f00; }
+
