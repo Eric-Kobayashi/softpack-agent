@@ -1,7 +1,5 @@
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
 from fastapi.responses import StreamingResponse
 from typing import AsyncGenerator
 from loguru import logger
@@ -43,17 +41,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Serve static frontend
-FRONTEND_DIR = Path("/home/ubuntu/work/softpack-agent/frontend")
-app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
-# Root serves the SPA entrypoint if available
-@app.get("/", include_in_schema=False)
-async def index():
-    index_path = FRONTEND_DIR / "index.html"
-    if index_path.exists():
-        return FileResponse(str(index_path))
-    return {"status": "ok"}
 
 
 @app.get("/status/busy")
