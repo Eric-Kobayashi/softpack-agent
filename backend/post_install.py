@@ -364,24 +364,42 @@ def supervise_debug_flow(spack_name: str, debug_pid: int | None, branch: str, de
             _prompt_commit_and_push(branch)
         _push_remaining_changes(branch)
         try:
+            # Align with env debug: include PR link and modified package lists
+            modified_pkgs = _git_changed_recipe_packages()
+            installed_pkgs = [p for p in modified_pkgs if _spack_is_installed(p)]
+            failed_pkgs = [p for p in modified_pkgs if p not in installed_pkgs]
+            pr_url = f"https://github.com/wtsi-hgi/spack-repo/compare/main...{branch}"
             get_notifier().notify_debug_success(
                 spack_name if spack_name != "env" else None,
                 branch,
                 log_path=debug_log_path,
                 env_url=env_url,
                 sanger_id=sanger_id,
+                modified_packages=modified_pkgs,
+                installed_packages=installed_pkgs,
+                failed_packages=failed_pkgs,
+                pr_url=pr_url,
             )
         except Exception:
             pass
     else:
         logger.info("debug install failed for {spack}", spack=spack_name)
         try:
+            # Align with env debug: include PR link and modified package lists
+            modified_pkgs = _git_changed_recipe_packages()
+            installed_pkgs = [p for p in modified_pkgs if _spack_is_installed(p)]
+            failed_pkgs = [p for p in modified_pkgs if p not in installed_pkgs]
+            pr_url = f"https://github.com/wtsi-hgi/spack-repo/compare/main...{branch}"
             get_notifier().notify_debug_failure(
                 spack_name if spack_name != "env" else None,
                 branch,
                 log_path=debug_log_path,
                 env_url=env_url,
                 sanger_id=sanger_id,
+                modified_packages=modified_pkgs,
+                installed_packages=installed_pkgs,
+                failed_packages=failed_pkgs,
+                pr_url=pr_url,
             )
         except Exception:
             pass

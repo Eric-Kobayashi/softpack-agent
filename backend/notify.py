@@ -115,12 +115,14 @@ class EmailNotifier:
         else:
             subject = f"Recipe debug successful - {package}"
             who = f"{sanger_id}@sanger.ac.uk" if sanger_id else self.sender_email
+            pr_line = (f"PR: https://github.com/wtsi-hgi/spack-repo/compare/main...{branch}\n")
             body = (
                 "Automated notification: a user ran a Softpack recipe debug flow which completed successfully.\n\n"
                 f"User: {who}\n"
                 f"Package: {package}\n"
-                f"Branch: {branch}\n\n"
-                f"Finished at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+                f"Branch: {branch}\n"
+                + pr_line
+                + f"\nFinished at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
             )
             return self._send_email(subject, body, attachment_path=log_path)
 
@@ -155,12 +157,14 @@ class EmailNotifier:
         else:
             subject = f"Softpack: recipe debug failed - {package}"
             who = f"{sanger_id}@sanger.ac.uk" if sanger_id else self.sender_email
+            pr_line = (f"PR: https://github.com/wtsi-hgi/spack-repo/compare/main...{branch}\n")
             body = (
                 "Automated notification: a user ran a Softpack recipe debug flow, but it did not complete successfully.\n\n"
                 f"User: {who}\n"
                 f"Package: {package}\n"
-                f"Branch: {branch}\n\n"
-                f"Finished at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+                f"Branch: {branch}\n"
+                + pr_line
+                + f"\nFinished at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
             )
             return self._send_email(subject, body, attachment_path=log_path)
 
