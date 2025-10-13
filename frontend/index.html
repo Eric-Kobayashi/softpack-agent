@@ -42,6 +42,7 @@
             <label for="sanger_id">Sanger user id</label>
             <input id="sanger_id" type="text" placeholder="e.g. eh19" x-model="createForm.sanger_id" required :class="createValidationAttempted && createForm.sanger_id.trim()==='' ? 'invalid-input' : ''" />
             <div x-show="createValidationAttempted && createForm.sanger_id.trim()===''" class="error-message">Sanger user id is required</div>
+            <small class="hint">Use your own Sanger ID.</small>
           </div>
           <div class="input-group">
             <label for="pkg">Package name</label>
@@ -50,6 +51,7 @@
             <div x-show="createForm.pkg && (createForm.pkg.includes('.') || createForm.pkg.includes('_') || createForm.pkg.toLowerCase() !== createForm.pkg)" class="warning-box" style="margin-top: 10px; padding: 10px; font-size: 13px;">
               <strong>Note:</strong> Spack recipe names convert . or _ to -, and convert uppercase to lowercase.
             </div>
+            <small class="hint">Double-check for typos; if in doubt, contact the requester.</small>
           </div>
           <div class="input-group">
             <label for="url">Source URL</label>
@@ -65,6 +67,7 @@
               <option value="other">other</option>
             </select>
             <div x-show="createValidationAttempted && createForm.pkg_type.trim()===''" class="error-message">Package type is required</div>
+            <small class="hint">Check the URL to decide if it is a python, r, or other package.</small>
           </div>
           <div>
             <label for="version">Version (optional)</label>

@@ -44,7 +44,7 @@ async def exists_in_local_spack_repo(canonical_pkg_name: str) -> tuple[bool, str
 async def exists_in_builtin_spack_repo(canonical_pkg_name: str) -> tuple[bool, str]:
     url = (
         f"{GITHUB_API}/repos/{SPACK_BUILTIN_REPO_OWNER}/{SPACK_BUILTIN_REPO_NAME}/contents/"
-        f"repos/spack_repo/builtin/packages/{canonical_pkg_name}/package.py?ref={SPACK_BUILTIN_COMMIT}"
+        f"repos/spack_repo/builtin/packages/{canonical_pkg_name.replace('-', '_')}/package.py?ref={SPACK_BUILTIN_COMMIT}"
     )
     status, _ = await _get_json(url, headers=_github_headers())
     return status == 200, url
