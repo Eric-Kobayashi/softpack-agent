@@ -41,7 +41,7 @@ This guide for creating and debugging Spack packages. Follow these steps exactly
   - Python packages: prepend "py-" to package_name
   - R packages: prepend "r-" to package_name
   - Other packages: use package_name as-is
-- When generate recipes, set all optional dependencies as variants and set their defaults to false. Specifially for R Packages, do not set any variants or use all optional dependencies
+- When generate recipes, do not set any variants or use all optional dependencies, if a dependency is optional, judge based on the homepage or the documentation whether it is essential or not and set it as a dependency only if it is essential.
 - Avoid using patch files, use filter_file(..., string=True) in the patch function
 - For dependency that is only needed for a newer or an older version, add version restrains such as `when="@X:"` in the depends_on string. 
 - Similarly for a patch that is only needed because of a certain version - use `when` argument or decorator. This is important to make recipes compatiabile with all versions
