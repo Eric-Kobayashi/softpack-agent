@@ -56,6 +56,7 @@ def install_test(self):
         # if it doesn't, fall back to a basic import test (e.g., Python import):
         # python("-c", "import schemdraw")
 ```
+**IMPORTANT: the install_test must be GENUINE, WITHOUT any workarounds or hacks such as skipping the test if it fails, it must be a real command that can be run by the user.**
 
 ## Other Guidelines
 - Only change recipe files in spack-repo/, do not edit other files in the current repo. Except You can also use /tmp for testing.
