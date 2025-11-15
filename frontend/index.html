@@ -129,33 +129,54 @@
           <div><strong>Queue</strong></div>
           <div><small x-text="queueState.length + ' queued'"></small></div>
         </div>
-        <div>
-          <div>
-            <strong>Current</strong>:
+        <div class="queue-section">
+          <div class="queue-section-header">
+            <div>
+              <strong>Current</strong>:
+              <template x-if="queueState.current">
+                <span>
+                  <span x-text="queueState.current.summary"></span>
+                  <small>
+                    by <span x-text="queueState.current.user || 'unknown'"></span>
+                    · started <span x-text="queueState.current.started_at"></span>
+                  </small>
+                </span>
+              </template>
+              <template x-if="!queueState.current">
+                <span>idle</span>
+              </template>
+            </div>
             <template x-if="queueState.current">
-              <span>
-                <span x-text="queueState.current.summary"></span>
-                <small>
-                  by <span x-text="queueState.current.user || 'unknown'"></span>
-                  · started <span x-text="queueState.current.started_at"></span>
-                </small>
-              </span>
-            </template>
-            <template x-if="!queueState.current">
-              <span>idle</span>
+              <button class="danger cancel-button"
+                @click="queueState.current.cancel_requested ? null : cancelJob(queueState.current.id)"
+                :disabled="queueState.current.cancel_requested"
+                :aria-label="queueState.current.cancel_requested ? 'Cancel requested' : 'Cancel current task'"
+                :title="queueState.current.cancel_requested ? 'Cancel requested' : 'Cancel current task'">
+                Cancel
+              </button>
             </template>
           </div>
         </div>
         <div>
           <div><strong>Waiting</strong> <small x-show="queueState.queue.length===0">(empty)</small></div>
           <template x-for="(item, idx) in queueState.queue" :key="item.id">
-            <div class="queue-item" style="display:flex; gap:8px; align-items: baseline;">
-              <small style="opacity:0.7; width: 28px;">#<span x-text="idx+1"></span></small>
-              <span x-text="item.summary"></span>
-              <small style="opacity:0.7;">
-                by <span x-text="item.user || 'unknown'"></span>
-                · enqueued <span x-text="item.enqueued_at"></span>
-              </small>
+            <div class="queue-item">
+              <div class="queue-item-info">
+                <small class="queue-index">#<span x-text="idx+1"></span></small>
+                <div>
+                  <div x-text="item.summary"></div>
+                  <small>
+                    by <span x-text="item.user || 'unknown'"></span>
+                    · enqueued <span x-text="item.enqueued_at"></span>
+                  </small>
+                </div>
+              </div>
+              <button class="danger cancel-button"
+                @click="cancelJob(item.id)"
+                aria-label="Cancel queued task"
+                title="Cancel queued task">
+                Cancel
+              </button>
             </div>
           </template>
         </div>
@@ -303,6 +324,21 @@
                 };
               }
             } catch (e) { /* ignore */ }
+          },
+
+          async cancelJob(taskId) {
+            if (!taskId) return;
+            try {
+              const res = await fetch(`${this.apiBase}/queue/cancel/${encodeURIComponent(taskId)}`, { method: 'POST' });
+              if (!res.ok) {
+                const text = await res.text();
+                console.error('cancel failed', res.status, text);
+              }
+            } catch (e) {
+              console.error('cancel error', e);
+            } finally {
+              this.pollQueue();
+            }
           },
 
           detachLogStream() { if (this.es) { try { this.es.close(); } catch(_){} this.es=null; this.esPath=''; } },

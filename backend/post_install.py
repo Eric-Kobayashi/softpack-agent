@@ -11,6 +11,7 @@ from backend import codex
 from backend import sources
 from backend.notify import get_notifier
 from loguru import logger
+from backend.task_control import TaskControl
 
 
 WORKSPACE = "/home/ubuntu/work/softpack-agent"
@@ -241,12 +242,31 @@ def _prompt_commit_and_push(branch: str) -> None:
         _wait_for_pid_exit(pid)
 
 
-def supervise_create_flow(spack_name: str, creation_pid: int | None, branch: str, create_log_path: str | None = None, sanger_id: str | None = None) -> None:
+def _cancelled(task_control: TaskControl | None) -> bool:
+    return bool(task_control and task_control.is_cancelled())
+
+
+def supervise_create_flow(
+    spack_name: str,
+    creation_pid: int | None,
+    branch: str,
+    create_log_path: str | None = None,
+    sanger_id: str | None = None,
+    task_control: TaskControl | None = None,
+) -> None:
     logger.info("supervise start for {spack} on branch {branch}; creation_pid={pid}", spack=spack_name, branch=branch, pid=creation_pid)
     # Wait for the creation agent, if present
     if isinstance(creation_pid, int) and creation_pid > 0:
+        if task_control:
+            task_control.track_pid(creation_pid)
         _wait_for_pid_exit(creation_pid)
+        if task_control:
+            task_control.release_pid(creation_pid)
     logger.info("creation phase finished for {spack}", spack=spack_name)
+
+    if _cancelled(task_control):
+        logger.info("cancellation detected for {spack}; skipping debug cycles", spack=spack_name)
+        return
 
     # Track latest log for attachment
     latest_log: str | None = create_log_path
@@ -258,13 +278,24 @@ def supervise_create_flow(spack_name: str, creation_pid: int | None, branch: str
             break
         logger.info("debug cycle {cycle} for {spack}", cycle=i+1, spack=spack_name)
         prompt = _build_debug_prompt_for_pkg(spack_name)
+        if _cancelled(task_control):
+            logger.info("cancel requested before starting debug cycle for {spack}", spack=spack_name)
+            return
         result = codex.start_exec(prompt=prompt, mode="debug", pkg=spack_name)
         pid = result.get("pid")
         log = result.get("log")
         if isinstance(log, str):
             latest_log = log
         if isinstance(pid, int) and pid > 0:
+            if task_control:
+                task_control.track_pid(pid)
             _wait_for_pid_exit(pid)
+            if task_control:
+                task_control.release_pid(pid)
+
+        if _cancelled(task_control):
+            logger.info("cancel requested after debug cycle for {spack}; exiting", spack=spack_name)
+            return
 
     # If installed, ensure commits are made and pushed
     if _spack_is_installed(spack_name):
@@ -274,6 +305,9 @@ def supervise_create_flow(spack_name: str, creation_pid: int | None, branch: str
         if needs_commit_or_push:
             _prompt_commit_and_push(branch)
         _push_remaining_changes(branch)
+        if _cancelled(task_control):
+            logger.info("skip notifications for {spack}; task cancelled", spack=spack_name)
+            return
         # Notify success
         try:
             get_notifier().notify_success(
@@ -287,6 +321,9 @@ def supervise_create_flow(spack_name: str, creation_pid: int | None, branch: str
         except Exception:
             pass
     else:
+        if _cancelled(task_control):
+            logger.info("skip failure notification for {spack}; task cancelled", spack=spack_name)
+            return
         # Notify failure
         try:
             get_notifier().notify_failure(
@@ -303,12 +340,28 @@ def supervise_create_flow(spack_name: str, creation_pid: int | None, branch: str
 
 
 
-def supervise_debug_flow(spack_name: str, debug_pid: int | None, branch: str, debug_log_path: str | None = None, sanger_id: str | None = None, env_url: str | None = None) -> None:
+def supervise_debug_flow(
+    spack_name: str,
+    debug_pid: int | None,
+    branch: str,
+    debug_log_path: str | None = None,
+    sanger_id: str | None = None,
+    env_url: str | None = None,
+    task_control: TaskControl | None = None,
+) -> None:
     """Wait for a single debug run to finish, then email status to HGI similar to create flow."""
     logger.info("supervise_debug_flow start for {spack} on branch {branch}; debug_pid={pid}", spack=spack_name, branch=branch, pid=debug_pid)
     # Wait for the debug agent, if present
     if isinstance(debug_pid, int) and debug_pid > 0:
+        if task_control:
+            task_control.track_pid(debug_pid)
         _wait_for_pid_exit(debug_pid)
+        if task_control:
+            task_control.release_pid(debug_pid)
+
+    if _cancelled(task_control):
+        logger.info("debug flow cancelled for {spack}; exiting", spack=spack_name)
+        return
 
     # Determine success based on installation status
     if env_url:
@@ -319,6 +372,10 @@ def supervise_debug_flow(spack_name: str, debug_pid: int | None, branch: str, de
             _prompt_commit_and_push(branch)
         _push_remaining_changes(branch)
 
+        if _cancelled(task_control):
+            logger.info("env debug flow cancelled before notification; exiting", spack=spack_name)
+            return
+
         modified_pkgs = _git_changed_recipe_packages()
         installed_pkgs = [p for p in modified_pkgs if _spack_is_installed(p)]
         failed_pkgs = [p for p in modified_pkgs if p not in installed_pkgs]
@@ -327,6 +384,9 @@ def supervise_debug_flow(spack_name: str, debug_pid: int | None, branch: str, de
         # Success iff all modified packages installed and at least one was modified
         success = len(modified_pkgs) > 0 and len(failed_pkgs) == 0
         try:
+            if _cancelled(task_control):
+                logger.info("env debug flow cancelled during notification; aborting emails")
+                return
             if success:
                 get_notifier().notify_debug_success(
                     None,
@@ -363,6 +423,9 @@ def supervise_debug_flow(spack_name: str, debug_pid: int | None, branch: str, de
         if needs_commit_or_push:
             _prompt_commit_and_push(branch)
         _push_remaining_changes(branch)
+        if _cancelled(task_control):
+            logger.info("cancel requested before debug success notification for {spack}", spack=spack_name)
+            return
         try:
             # Align with env debug: include PR link and modified package lists
             modified_pkgs = _git_changed_recipe_packages()
@@ -384,6 +447,9 @@ def supervise_debug_flow(spack_name: str, debug_pid: int | None, branch: str, de
             pass
     else:
         logger.info("debug install failed for {spack}", spack=spack_name)
+        if _cancelled(task_control):
+            logger.info("cancel requested before debug failure notification for {spack}", spack=spack_name)
+            return
         try:
             # Align with env debug: include PR link and modified package lists
             modified_pkgs = _git_changed_recipe_packages()

@@ -90,3 +90,14 @@ iframe { width: 100%; aspect-ratio: 16 / 9; border: none; border-radius: 12px; }
 .queue-card.queue-empty { border-left: 4px solid #19c37d; }
 .queue-card.queue-nonempty { border-left: 4px solid #f59f00; }
 
+button.danger { border-color: #e03131; background: #e03131; color: #fff; }
+button.ghost.danger { border-color: #e03131; color: #e03131; }
+button.ghost.danger[disabled] { opacity: 0.5; }
+.queue-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.queue-item-info { display: flex; gap: 8px; align-items: flex-start; flex: 1; }
+.queue-index { opacity: 0.7; width: 28px; display: inline-block; }
+.queue-section-header { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+.icon-button { width: 32px; height: 32px; padding: 0; font-size: 18px; line-height: 32px; text-align: center; border-radius: 50%; }
+.icon-button:disabled { opacity: 0.4; }
+.cancel-button { padding: 6px 12px; border-radius: 6px; font-size: 12px; line-height: 1.4; }
+

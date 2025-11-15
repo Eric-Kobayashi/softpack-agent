@@ -14,6 +14,7 @@ from threading import Thread, Lock
 import uuid
 from backend.post_install import supervise_create_flow
 from backend.post_install import supervise_debug_flow
+from backend.task_control import TaskControl
 import asyncio
 import os
 import time
@@ -71,6 +72,7 @@ async def status_queue() -> dict[str, Any]:
                 "started_at": CURRENT_TASK.get("started_at"),
                 "log": CURRENT_TASK.get("log"),
                 "user": CURRENT_TASK.get("user"),
+                "cancel_requested": bool(CURRENT_TASK.get("cancel_requested")),
             }
     return {"busy": TASK_LOCK.locked(), "current": current, "queue": queued, "length": len(queued)}
 
@@ -163,6 +165,7 @@ TASK_LOCK: asyncio.Lock = asyncio.Lock()
 QUEUE_LOCK: Lock = Lock()
 TASK_QUEUE: list[dict[str, Any]] = []
 CURRENT_TASK: dict[str, Any] | None = None
+CURRENT_TASK_CONTROL: TaskControl | None = None
 WORKER_STARTED: bool = False
 
 
@@ -260,6 +263,35 @@ async def debug_recipe(req: DebugRecipeRequest, background_tasks: BackgroundTask
     )
     logger.info("enqueued debug request: {summary} position={pos}", summary=summary, pos=position)
     return {"status": "queued", "id": item_id, "position": position}
+
+
+@app.post("/queue/cancel/{task_id}")
+async def cancel_task(task_id: str):
+    removed = _remove_task_from_queue(task_id)
+    if removed:
+        logger.info("cancelled queued task {task_id}", task_id=task_id)
+        return {
+            "id": task_id,
+            "status": "cancelled",
+            "state": "queued",
+            "kind": removed.get("kind"),
+            "summary": removed.get("summary"),
+        }
+
+    control, snapshot = _snapshot_current_task_for_cancel(task_id)
+    if snapshot is not None:
+        logger.info("cancelling current task {task_id}", task_id=task_id)
+        if control is not None:
+            control.request_cancel()
+        return {
+            "id": task_id,
+            "status": "cancelling",
+            "state": "current",
+            "kind": snapshot.get("kind"),
+            "summary": snapshot.get("summary"),
+        }
+
+    raise HTTPException(status_code=404, detail="task not found")
 
 
 def _format_context(ctx: dict[str, Any]) -> str:
@@ -375,6 +407,33 @@ def _enqueue_task(kind: str, summary: str, data: dict[str, Any]) -> tuple[str, i
     return item_id, position
 
 
+def _remove_task_from_queue(task_id: str) -> dict[str, Any] | None:
+    with QUEUE_LOCK:
+        for idx, item in enumerate(TASK_QUEUE):
+            if item.get("id") == task_id:
+                removed = TASK_QUEUE.pop(idx)
+                return {
+                    "kind": removed.get("kind"),
+                    "summary": removed.get("summary"),
+                    "user": (removed.get("data") or {}).get("sanger_id"),
+                }
+    return None
+
+
+def _snapshot_current_task_for_cancel(task_id: str) -> tuple[TaskControl | None, dict[str, Any] | None]:
+    with QUEUE_LOCK:
+        if CURRENT_TASK is None or CURRENT_TASK.get("id") != task_id:
+            return None, None
+        CURRENT_TASK["cancel_requested"] = True
+        control = CURRENT_TASK_CONTROL
+        snapshot = {
+            "kind": CURRENT_TASK.get("kind"),
+            "summary": CURRENT_TASK.get("summary"),
+            "user": CURRENT_TASK.get("user"),
+        }
+    return control, snapshot
+
+
 async def _acquire_task_lock() -> None:
     await TASK_LOCK.acquire()
 
@@ -385,9 +444,10 @@ async def _release_task_lock_if_locked() -> None:
 
 
 def _queue_worker() -> None:
-    global CURRENT_TASK
+    global CURRENT_TASK, CURRENT_TASK_CONTROL
     while True:
         try:
+            control: TaskControl | None = None
             # Fetch next task
             with QUEUE_LOCK:
                 if not TASK_QUEUE:
@@ -400,7 +460,10 @@ def _queue_worker() -> None:
                         "summary": next_item.get("summary"),
                         "started_at": datetime.utcnow().isoformat(),
                         "user": ((next_item.get("data") or {}).get("sanger_id")),
+                        "cancel_requested": False,
                     }
+                    CURRENT_TASK_CONTROL = TaskControl(str(next_item.get("id")))
+                    control = CURRENT_TASK_CONTROL
             if not next_item:
                 time.sleep(0.2)
                 continue
@@ -438,7 +501,16 @@ def _queue_worker() -> None:
                                 CURRENT_TASK["log"] = result.get("log")
                     except Exception:
                         pass
-                    supervise_create_flow(spack_name, result.get("pid"), branch, result.get("log"), data.get("sanger_id"))
+                    if control:
+                        control.track_pid(result.get("pid"))
+                    supervise_create_flow(
+                        spack_name,
+                        result.get("pid"),
+                        branch,
+                        result.get("log"),
+                        data.get("sanger_id"),
+                        task_control=control,
+                    )
                 elif kind == "debug":
                     has_pkg = isinstance(data.get("pkg"), str) and bool((data.get("pkg") or "").strip())
                     if has_pkg:
@@ -466,7 +538,17 @@ def _queue_worker() -> None:
                                     CURRENT_TASK["log"] = result.get("log")
                         except Exception:
                             pass
-                        supervise_debug_flow(str(pkg), result.get("pid"), branch, result.get("log"), data.get("sanger_id"), env_url=None)
+                        if control:
+                            control.track_pid(result.get("pid"))
+                        supervise_debug_flow(
+                            str(pkg),
+                            result.get("pid"),
+                            branch,
+                            result.get("log"),
+                            data.get("sanger_id"),
+                            env_url=None,
+                            task_control=control,
+                        )
                     else:
                         env_url = str(data.get("env_url"))
                         target_slug = _env_slug_from_url(env_url) or "env"
@@ -489,15 +571,28 @@ def _queue_worker() -> None:
                                     CURRENT_TASK["log"] = result.get("log")
                         except Exception:
                             pass
-                        supervise_debug_flow("env", result.get("pid"), branch, result.get("log"), data.get("sanger_id"), env_url=env_url)
+                        if control:
+                            control.track_pid(result.get("pid"))
+                        supervise_debug_flow(
+                            "env",
+                            result.get("pid"),
+                            branch,
+                            result.get("log"),
+                            data.get("sanger_id"),
+                            env_url=env_url,
+                            task_control=control,
+                        )
                 else:
                     logger.warning("unknown task kind: {kind}", kind=kind)
             finally:
                 # Release lock and clear current
                 if APP_LOOP is not None:
                     asyncio.run_coroutine_threadsafe(_release_task_lock_if_locked(), APP_LOOP).result()
+                if control:
+                    control.terminate_all()
                 with QUEUE_LOCK:
                     CURRENT_TASK = None
+                    CURRENT_TASK_CONTROL = None
         except Exception as e:
             logger.exception("Queue worker error: {err}", err=e)
             # Ensure we do not hold the lock on exceptions
@@ -508,6 +603,7 @@ def _queue_worker() -> None:
                 pass
             with QUEUE_LOCK:
                 CURRENT_TASK = None
+                CURRENT_TASK_CONTROL = None
             time.sleep(0.5)
 
 
