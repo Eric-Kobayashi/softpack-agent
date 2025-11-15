@@ -46,7 +46,7 @@ def run_codex_command(command: str, log_file: str) -> tuple[bool, str]:
         
         # Run the codex command
         result = subprocess.run(
-            ["codex", "exec", "--sandbox", "danger-full-access", command],
+            ["codex", "exec", "--sandbox", "danger-full-access", "--model", "gpt-5.1-codex", command],
             capture_output=True,
             text=True,
             cwd=os.getcwd()

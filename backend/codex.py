@@ -32,6 +32,8 @@ def start_exec(prompt: str, mode: str, pkg: str) -> dict:
         "exec",
         "--sandbox",
         "danger-full-access",
+        "--model",
+        "gpt-5.1-codex",
         prompt,
     ]
 
