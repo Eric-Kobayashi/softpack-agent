@@ -8,23 +8,23 @@
     <script defer src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
     <link rel="stylesheet" href="style.css" />
   </head>
-  <body x-bind:class="{ 'vibe-mode': vibe, 'vibe-background': vibe && vibeBackground }">
+  <body>
     <div class="container">
       <header>
         <h1>Softpack Agent</h1>
         <div class="actions">
           <div class="led" :class="busy ? 'red' : 'green'" title="Server busy status" aria-label="Busy LED"></div>
           <small class="status-text" x-text="busy ? 'Processing' : 'Ready'"></small>
-          <button class="ghost" @click="toggleVibe()">🎧 Vibe Mode</button>
+          <button class="ghost" @click="toggleLiveLog()" :aria-pressed="showLogs">Live log</button>
         </div>
       </header>
 
       <div class="notice success" x-show="showUserNotice" aria-live="polite" role="status">
-        <span>Thank you for your request. An AI agent is processing it in the background. You will receive an email from the HGI Service Desk (hgi@sanger.ac.uk) when this is complete. You can safely close this page, or vibe with the agent in the 🎧 Vibe Mode. </span>
+        <span>Thank you for your request. An AI agent is processing it in the background. You will receive an email from the HGI Service Desk (hgi@sanger.ac.uk) when this is complete. You can safely close this page, or monitor progress in the Live log.</span>
         <button class="notice-close" @click="showUserNotice=false" aria-label="Dismiss">×</button>
       </div>
 
-      <div class="card stack" x-show="vibe" style="margin-bottom: 16px;">
+      <div class="card stack" x-show="showLogs" style="margin-bottom: 16px;">
         <div><strong>Live log</strong> <small x-show="!lastLogPath">(run a create/debug to get a log)</small></div>
         <pre id="logbox" class="logbox"></pre>
       </div>
@@ -201,10 +201,7 @@
           busy: false,
           result: null,
           showUserNotice: false,
-          vibe: false,
-          vibeVideoVisible: true,
-          vibeBackground: false,
-          vibeSrc: 'https://www.youtube-nocookie.com/embed/E1K6Sv-oIb0?autoplay=0&mute=0&controls=1&playsinline=1&enablejsapi=1&origin=' + encodeURIComponent(window.location.origin),
+          showLogs: false,
           lastLogPath: '',
           es: null,
           esPath: '',
@@ -217,35 +214,14 @@
           debugValidationAttempted: false,
           envUrlRequiredPrefix: 'https://apps.hgi.sanger.ac.uk/softpack',
 
-          toggleVibe() {
-            this.vibe = !this.vibe;
-            if (this.vibe) {
-              this.vibeVideoVisible = true;
-              this.vibeBackground = false;
+          toggleLiveLog() {
+            this.showLogs = !this.showLogs;
+            if (this.showLogs) {
               this.getLatestLogPath().then(() => this.attachLogStream());
-              // optionally start playback when entering vibe mode
-              this.playVibeVideo();
             } else {
-              // pause video when leaving vibe mode
-              this.pauseVibeVideo();
-              this.vibeBackground = false;
+              this.detachLogStream();
             }
           },
-          toggleVibeBackground() {
-            if (!this.vibe) this.vibe = true;
-            this.vibeBackground = !this.vibeBackground;
-            if (this.vibeBackground) {
-              this.vibeVideoVisible = false;
-              this.pauseVibeVideo();
-              this.playVibeVideo();
-            } else {
-              this.vibeVideoVisible = true;
-              this.pauseVibeVideo();
-              this.playVibeVideo();
-            }
-          },
-          hideVibeVideo() { this.vibeVideoVisible = false; this.pauseVibeVideo(); },
-          showVibeVideo() { this.vibeVideoVisible = true; },
           pretty(obj) { try { return JSON.stringify(obj, null, 2); } catch { return String(obj); } },
 
           resetCreate() { this.createForm = { sanger_id: '', pkg: '', url: '', pkg_type: '', version: '', notes: '' }; this.result = null; this.lastLogPath=''; this.createValidationAttempted=false; this.detachLogStream(); },
@@ -266,7 +242,7 @@
               if (res.ok) {
                 const data = await res.json();
                 this.busy = !!data.busy;
-                if (this.vibe && this.busy) {
+                if (this.showLogs && this.busy) {
                   const before = this.lastLogPath;
                   await this.getLatestLogPath();
                   if (this.lastLogPath && this.lastLogPath !== before) {
@@ -343,29 +319,6 @@
 
           detachLogStream() { if (this.es) { try { this.es.close(); } catch(_){} this.es=null; this.esPath=''; } },
 
-          pauseVibeVideo() {
-            try {
-              const iframes = document.querySelectorAll('.vibe-iframe');
-              iframes.forEach((iframe) => {
-                if (iframe && iframe.contentWindow) {
-                  iframe.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }), '*');
-                }
-              });
-            } catch (_) {}
-          },
-
-          playVibeVideo() {
-            try {
-              const selector = this.vibeBackground ? '.vibe-iframe-bg' : '.vibe-float .vibe-iframe';
-              const iframes = document.querySelectorAll(selector);
-              iframes.forEach((iframe) => {
-                if (iframe && iframe.contentWindow) {
-                  iframe.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'playVideo', args: [] }), '*');
-                }
-              });
-            } catch (_) {}
-          },
-
           async submitCreate() {
             this.submittingCreate = true; this.result = null; this.showUserNotice = true;
             try {
@@ -421,12 +374,12 @@
 
           init() {
             this.pollBusy();
-            this.getLatestLogPath().then(() => { if (this.vibe) this.attachLogStream(); });
+            this.getLatestLogPath().then(() => { if (this.showLogs) this.attachLogStream(); });
             this.pollQueue();
             setInterval(() => this.pollBusy(), 30000);
             setInterval(() => this.pollQueue(), 10000);
             setInterval(async () => {
-              if (this.vibe && this.busy) {
+              if (this.showLogs && this.busy) {
                 const before = this.lastLogPath;
                 await this.getLatestLogPath();
                 if (this.lastLogPath && this.lastLogPath !== before) {
@@ -438,17 +391,5 @@
         }
       }
     </script>
-    <!-- Floating vibe video -->
-    <div class="vibe-float" x-show="vibe && vibeVideoVisible">
-      <button class="vibe-close" @click="hideVibeVideo()" title="Hide video" aria-label="Hide video">Hide</button>
-      <button class="vibe-close" style="right: 60px;" @click="toggleVibeBackground()" title="Make background" aria-label="Make background">Background</button>
-      <iframe class="vibe-iframe" x-bind:src="vibeSrc" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
-    </div>
-    <button class="vibe-reopen" x-show="vibe && !vibeVideoVisible && !vibeBackground" @click="showVibeVideo()" aria-label="Show video">Show video</button>
-    <!-- Background vibe video -->
-    <div class="vibe-bg" x-show="vibe && vibeBackground">
-      <iframe class="vibe-iframe vibe-iframe-bg" x-bind:src="vibeSrc" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
-    </div>
-    <button class="vibe-reopen" x-show="vibe && vibeBackground" @click="toggleVibeBackground()" aria-label="Exit background">Exit background</button>
   </body>
 </html>
